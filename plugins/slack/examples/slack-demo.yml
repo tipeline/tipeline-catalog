@@ -1,0 +1,123 @@
+version: 1.0.0
+name: 'Test: Slack plugin'
+description: >
+  Runs every slack action in one channel: lists channels, looks you up by email, posts a
+  "Tipeline test" message with a block, reacts to it, replies in its thread, edits it,
+  uploads a file into the thread, reads the channel's recent history, then deletes the
+  file and the messages it posted. Leaves nothing behind.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Slack plugin on.
+    2. Create an app at https://api.slack.com/apps (From scratch). Under OAuth &
+       Permissions, add the Bot Token Scopes chat:write, channels:read, groups:read,
+       channels:history, groups:history, files:write, reactions:write, users:read,
+       users:read.email. Install it to the workspace.
+    3. In ~/Tipeline/.env set SLACK_BOT_TOKEN=xoxb-…, SLACK_CHANNEL=<a test channel's
+       name or ID> and SLACK_EMAIL=<your Slack email>.
+    4. In Slack, invite the bot to that channel: /invite @yourbot
+author: Tipeline
+tags: [test, slack]
+
+pipeline:
+  variables:
+    - { type: array, name: channels, value: [] }
+    - { type: object, name: me, value: {} }
+    - { type: object, name: sent, value: {} }
+    - { type: object, name: reply, value: {} }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: file, value: {} }
+    - { type: array, name: history, value: [] }
+
+  actions:
+    - group: slack
+      name: listChannels
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        maxResults: 50
+      destination: channels
+
+    - group: slack
+      name: findUserByEmail
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        email: '{{ _env.SLACK_EMAIL }}'
+      destination: me
+
+    - group: slack
+      name: sendMessage
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ _env.SLACK_CHANNEL }}'
+        text: Tipeline test message
+        blocks:
+          - type: section
+            text: { type: mrkdwn, text: '*Tipeline test* for <@{{ me.id }}>' }
+      destination: sent
+
+    - group: slack
+      name: addReaction
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+        emoji: ':eyes:'
+
+    - group: slack
+      name: replyInThread
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.ts }}'
+        channel: '{{ sent.channel }}'
+        text: Tipeline test reply
+      destination: reply
+
+    - group: slack
+      name: updateMessage
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+        text: 'Tipeline test message (edited) :white_check_mark:'
+      destination: updated
+
+    - group: slack
+      name: uploadFile
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        path: sample.txt
+        channel: '{{ sent.channel }}'
+        threadTs: '{{ sent.ts }}'
+        title: Tipeline test file
+        comment: Tipeline test upload
+      destination: file
+
+    - group: slack
+      name: getChannelHistory
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ sent.channel }}'
+        maxResults: 5
+      destination: history
+
+    - group: slack
+      name: deleteFile
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        fileId: '{{ file.id }}'
+    - group: slack
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ reply.link }}'
+    - group: slack
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          The bot sees {{ channels | size }} channels. You are {{ me.realName }} ({{ me.id }}).
+          Posted, reacted to, replied to, edited and deleted message {{ sent.ts }}; uploaded
+          and deleted {{ file.name }}. Latest message in the channel:
+          "{{ history.first.text }}".

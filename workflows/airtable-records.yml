@@ -1,0 +1,111 @@
+version: 1.0.0
+name: 'Airtable: Records from a table'
+description: |
+  Reads the records of an Airtable table or view, optionally filtered with an Airtable
+  formula. Returns the records as objects keyed by field name, the field names, how many
+  records there are, and a summary.
+
+  Needs the Airtable plugin (group airtable) from the hub and a personal access token
+  with data.records:read in AIRTABLE_TOKEN (~/Tipeline/.env). Other workflows can call it
+  to read a table. Each record has an _id for updating it.
+author: Tipeline
+tags: [airtable, table, records, rows, base, view, data, spreadsheet]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: table
+      label: Table
+      description: A link to the table or view (copy it from the address bar while it's open).
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: formula
+      label: Filter formula
+      description: "Only records where this formula is true, e.g. {Status} = 'Done'. Empty = all."
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many records matched and which fields they have.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: recordCount
+      label: Records
+      description: Number of records, at most 1000.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: columns
+      label: Fields
+      description: The field names found in the records.
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: records
+      label: Records
+      description: Each record keyed by field name, plus _id and _createdTime.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: airtable
+      name: listRecords
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ table }}'
+        formula: '{{ formula }}'
+        maxResults: 1000
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          // Airtable leaves empty fields out of a record, so gather names from all of them.
+          const columns = [...new Set(found.flatMap((r) => Object.keys(r).filter((k) => !k.startsWith('_'))))];
+          const which = formula ? ' matching the formula' : '';
+          const summary = found.length === 0
+            ? `No records${which}.`
+            : `${found.length}${found.length === 1000 ? '+' : ''} record${found.length === 1 ? '' : 's'}${which}, with the fields ${columns.join(', ')}.`;
+          return { columns, recordCount: found.length, summary };
+        context:
+          found: '{= found =}'
+          formula: '{{ formula }}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: records
+        value: '{= found =}'
+    - group: variable
+      name: set
+      params:
+        name: columns
+        value: '{= result.columns =}'
+    - group: variable
+      name: set
+      params:
+        name: recordCount
+        value: '{= result.recordCount =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

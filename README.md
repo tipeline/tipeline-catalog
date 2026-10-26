@@ -11,6 +11,8 @@ readable source, so this repo can stay private.
 - [Releasing a change](#releasing-a-change)
 - [Adding a plugin](#adding-a-plugin)
 - [Google sign-in](#google-sign-in)
+- [Microsoft sign-in](#microsoft-sign-in)
+- [Other services' credentials](#other-services-credentials)
 - [Conventions](#conventions)
 - [Commands](#commands)
 - [Troubleshooting](#troubleshooting)
@@ -31,15 +33,33 @@ scripts/                 check, sync, pack, publish
 
 | Plugin | Group | What it does |
 |---|---|---|
+| `airtable` | `airtable` | List (formula, view), get, create, update/upsert, delete records; bases and schema |
+| `discord` | `discord` | Webhook posts (embeds, files); bot messages, reactions, channels, threads |
 | `drupal` | `drupal` | Drupal content over JSON:API, plus any authorized API call |
+| `excel` | `excel` | Read, find, append and update rows in OneDrive/SharePoint workbooks; create workbooks and sheets |
+| `github` | `github` | Issues and comments, pull requests, files, releases, Actions runs |
 | `gmail` | `gmail` | Send, reply, draft, search, read, label, trash, save attachments |
 | `google-calendar` | `googlecalendar` | Calendars, events (with Meet links), quick add, free/busy |
 | `google-docs` | `googledocs` | Create from Markdown/HTML, fill templates, read, edit, export |
 | `google-drive` | `googledrive` | List, upload, download/export, folders, move, copy, share, trash |
 | `google-sheets` | `googlesheets` | Read, find, append and update rows; spreadsheets and tabs |
+| `hubspot` | `hubspot` | Contacts (search, upsert by email), companies, deals and stages, notes, associations |
+| `jira` | `jira` | JQL search, create, update, transition, assign, comment (Markdown ↔ ADF), delete |
+| `notion` | `notion` | Search, query databases, pages with plain property values, content as Markdown, trash |
+| `onedrive` | `onedrive` | List, upload (any size), download or convert to PDF, folders, move, copy, share, delete |
+| `outlook` | `outlook` | Send, reply, draft, search, read, file, categorize, trash, save attachments |
+| `outlook-calendar` | `outlookcalendar` | Calendars, events (with Teams links), free/busy |
+| `slack` | `slack` | Messages and threads (text + blocks), files, reactions, channels, history, users |
+| `stripe` | `stripe` | Customers, payment links, payments, invoices, subscriptions, refunds |
+| `teams` | `teams` | Channel posts and replies, chat messages, teams, channels, chats |
+| `telegram` | `telegram` | Bot messages (HTML/Markdown, buttons), photos, documents, edits, updates |
+| `trello` | `trello` | Boards, lists, cards: create, update, move, comment, checklists, archive |
+| `twilio` | `twilio` | SMS, WhatsApp, message history, voice calls that speak a text |
 
 Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-folder-files`,
-`docs-from-template`, `docs-document-text`.
+`docs-from-template`, `docs-document-text`, `outlook-unread-emails`, `excel-rows`,
+`slack-send-message`, `telegram-send-message`, `github-open-issues`, `notion-database-rows`,
+`airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`.
 
 ## Setup
 
@@ -112,7 +132,9 @@ tipeline stop && tipeline start
    The unit tests check the requests a plugin builds against a fake `fetch`, not what the
    real API returns.
 2. **Get it into Tipeline** with A or B above, and turn it on.
-3. **Set up the service's credentials.** For Google, see [Google sign-in](#google-sign-in).
+3. **Set up the service's credentials.** See [Google sign-in](#google-sign-in),
+   [Microsoft sign-in](#microsoft-sign-in) or [Other services' credentials](#other-services-credentials);
+   each demo's description lists exactly what it needs.
 4. **Run its demo** from this repo:
    ```bash
    tipeline workflow run plugins/<id>/examples/<id>-demo.yml -v
@@ -131,6 +153,22 @@ tipeline stop && tipeline start
 | `google-calendar-demo.yml` | nothing; it deletes its events |
 | `gmail-demo.yml` | a "Tipeline test draft …" in Drafts; the test emails go to the trash |
 | `drupal-demo.yml` | nothing; it deletes its content (needs a Drupal site, see its description) |
+| `telegram-demo.yml` | nothing; it deletes its messages |
+| `slack-demo.yml` | nothing; it deletes its messages and file |
+| `discord-demo.yml` | a "Tipeline test thread" (archives itself after an hour) |
+| `github-demo.yml` | a closed test issue, the test commits, one Actions run |
+| `notion-demo.yml` | two test pages in Notion's trash |
+| `airtable-demo.yml` | nothing; it deletes its records |
+| `trello-demo.yml` | nothing; it deletes its card |
+| `jira-demo.yml` | nothing; it deletes its issue |
+| `hubspot-demo.yml` | a test contact, company, deal and note in the recycling bin |
+| `stripe-demo.yml` | test-mode data only: a customer, product, refunded payment, void invoice |
+| `twilio-demo.yml` | nothing; uses about $0.03 of trial credit (an SMS, a WhatsApp message and a call to you) |
+| `outlook-demo.yml` | the test emails in Sent Items and Deleted Items |
+| `outlook-calendar-demo.yml` | nothing; it deletes its events |
+| `onedrive-demo.yml` | a "Tipeline test …" folder in the recycle bin |
+| `excel-demo.yml` | a "Tipeline test …" workbook in OneDrive |
+| `teams-demo.yml` | a channel post and reply, and a chat message if `TEAMS_CHAT_TO` is set |
 
 ## Releasing a change
 
@@ -282,17 +320,81 @@ How a workflow uses it: pass the global as `token:` to `api.auth` (empty or miss
 fresh sign-in), put the result in a private `googleToken` variable, then save it back with
 `variable.set` and `onError: continue`, because Core doesn't create missing globals.
 
+## Microsoft sign-in
+
+The Microsoft 365 plugins (`outlook`, `outlook-calendar`, `onedrive`, `excel`, `teams`) work
+like the Google ones: each workflow signs in with `api.auth` against
+`login.microsoftonline.com` and passes `access_token` to every action as `accessToken`.
+
+**One-time setup (covers every Microsoft plugin):**
+
+1. In https://entra.microsoft.com → **App registrations → New registration**: any name,
+   **Accounts in any organizational directory and personal Microsoft accounts**, redirect
+   URI platform **Web**, `http://localhost:3000/oauth2callback`.
+2. **Certificates & secrets → New client secret**. Copy its **Value** (shown once).
+3. Put the IDs in `~/Tipeline/.env`:
+   ```
+   MICROSOFT_CLIENT_ID=<Application (client) ID>
+   MICROSOFT_CLIENT_SECRET=<the secret's Value>
+   ```
+4. Optional: create the global variables below in **Variables**, type **OAuth Token**, so the
+   sign-in is reused between runs.
+
+The endpoints are `https://login.microsoftonline.com/common/oauth2/v2.0/authorize` and
+`…/token`; `common` takes both personal (outlook.com) and work or school accounts. Every
+scope list includes `offline_access`, which is what lets Tipeline refresh the token.
+
+| Product | Scopes | Global variable |
+|---|---|---|
+| Outlook mail | `Mail.ReadWrite Mail.Send User.Read offline_access` | `outlookToken` |
+| Outlook Calendar | `Calendars.ReadWrite User.Read offline_access` | `outlookCalendarToken` |
+| OneDrive | `Files.ReadWrite User.Read offline_access` | `oneDriveToken` |
+| Excel | `Files.ReadWrite User.Read offline_access` | `excelToken` |
+| Teams | `Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Send Chat.ReadWrite User.Read offline_access` | `teamsToken` |
+
+Personal accounts cover Outlook, Outlook Calendar (except free/busy), OneDrive and Excel.
+Teams, Teams meeting links and free/busy need a work or school account; a free Microsoft
+365 developer tenant works. Some work tenants require an admin to approve new apps.
+
+## Other services' credentials
+
+These plugins take their secret as a plain param; workflows read it from `~/Tipeline/.env`.
+The names below are the ones the demos and hub workflows use.
+
+| Plugin | Variables | Where to get them |
+|---|---|---|
+| `telegram` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | @BotFather → /newbot. The chat id shows in `getUpdates` after you press Start in your bot. |
+| `slack` | `SLACK_BOT_TOKEN` (`xoxb-…`) | api.slack.com/apps → your app → OAuth & Permissions (scopes in the plugin header). Invite the bot to channels. |
+| `discord` | `DISCORD_WEBHOOK_URL`, `DISCORD_BOT_TOKEN` | Channel → Integrations → Webhooks; discord.com/developers/applications → Bot. |
+| `github` | `GITHUB_TOKEN` | github.com/settings/personal-access-tokens (fine-grained). |
+| `notion` | `NOTION_TOKEN` (`ntn_…`) | notion.so/profile/integrations (Internal). Share pages/databases with it. |
+| `airtable` | `AIRTABLE_TOKEN` (`pat…`) | airtable.com/create/tokens. |
+| `trello` | `TRELLO_API_KEY`, `TRELLO_TOKEN` | trello.com/power-ups/admin → API key, then the Token link. |
+| `jira` | `JIRA_SITE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | id.atlassian.com/manage-profile/security/api-tokens. Workflows join email + token with `api.basicAuth`. |
+| `hubspot` | `HUBSPOT_TOKEN` (`pat-…`) | HubSpot → Settings → Integrations → Private Apps. |
+| `stripe` | `STRIPE_SECRET_KEY` (`sk_test_…`) | Dashboard (Test mode) → Developers → API keys. |
+| `twilio` | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Twilio Console home page; `TWILIO_FROM` is your Twilio number. |
+
+The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD_SERVER_ID`,
+`DISCORD_CHANNEL_ID`, `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
+`TRELLO_BOARD`, `JIRA_PROJECT`, `TWILIO_TO`, `TEAMS_TEAM`, `TEAMS_CHANNEL`, `TEAMS_CHAT_TO`.
+
 ## Conventions
 
 **Plugins**
 
-- No OAuth inside plugins. Other services take whatever credential they use (an
-  Authorization header value, an API key) as a plain param.
+- No OAuth inside plugins. Google and Microsoft plugins take `accessToken` from `api.auth`;
+  other services take whatever credential they use (a bot token, an API key, a Basic auth
+  value) as a plain param.
 - Plain `fetch`, no SDKs, unless a dependency is really needed. Fewer dependencies means
   faster, safer hub installs.
 - Don't bundle or minify. Core turns new plugins off until someone reads them or trusts
   where they came from, so the code has to stay readable.
-- Take what people paste: Google actions accept a file's URL as well as its ID.
+- Take what people paste: actions accept links as well as IDs (files, channels, messages,
+  issues, records), comma lists as well as arrays, JSON text as well as objects.
+- Destructive actions trash or archive by default; permanent deletes sit behind a
+  `permanent` switch or are their own explicitly named action. Nothing emails or notifies
+  anyone unless a param says so.
 - Errors start with `<group>.<action>:` and say what to do; API errors include the
   provider's message.
 - Typed params (number, boolean, enum) only take a template that is exactly one dotted path,
@@ -337,3 +439,8 @@ fresh sign-in), put the result in a private `googleToken` variable, then save it
 | A template comes out with empty placeholders | The placeholders were typed in a workflow param without `{% raw %}`. |
 | Google `403 … has not been used in project` | Enable that API in the Cloud Console project. |
 | Google `403 insufficient authentication scopes` | The saved token has other scopes. Run with the workflow's own scope list; it asks for consent again. |
+| Microsoft `AADSTS50011` redirect URI mismatch | Add `http://localhost:3000/oauth2callback` as a **Web** redirect URI in the app registration. |
+| Microsoft Graph `403 … Access is denied` | The token lacks a scope (sign in again with the workflow's scope list), or a work tenant needs admin consent. |
+| Slack `not_in_channel` | Invite the bot to the channel: `/invite @yourbot`. |
+| Notion `object_not_found` / "share the database with your integration" | In Notion, ••• → Connections → add your integration on the page or database. |
+| Telegram `chat not found` | The person hasn't pressed Start in your bot yet, or the chat id is wrong; check `getUpdates`. |

@@ -1,0 +1,142 @@
+version: 1.0.0
+name: 'Excel: Rows from an Excel workbook'
+description: |
+  Reads the rows of one sheet of an Excel workbook in OneDrive or SharePoint, using its
+  first row as column names. Returns the rows as records, the column names, how many rows
+  there are, and a summary. Other workflows can call it to read a workbook.
+
+  Needs the Excel plugin (group excel) from the hub, a Microsoft app registration in
+  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/Tipeline/.env), and optionally a global
+  variable "excelToken" (type OAuth Token) so you only sign in once. Each row has a _row
+  field with its row number in the sheet.
+author: Tipeline
+tags: [excel, spreadsheet, workbook, xlsx, rows, table, data, microsoft, onedrive, office-365]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: workbook
+      label: Workbook
+      description: The workbook's path in your OneDrive (/Documents/Orders.xlsx) or its sharing link.
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: sheet
+      label: Sheet
+      description: The sheet to read, e.g. Orders. Empty = the first sheet.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many rows and which columns the sheet has.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: rowCount
+      label: Rows
+      description: Number of rows below the column names.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: columns
+      label: Columns
+      description: The column names from the first row, in order.
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: rows
+      label: Rows
+      description: Each row as a record keyed by column name, plus _row (its row number in the sheet).
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: object, name: info, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Microsoft
+      params:
+        type: oauth2
+        clientId: '{{ _env.MICROSOFT_CLIENT_ID }}'
+        clientSecret: '{{ _env.MICROSOFT_CLIENT_SECRET }}'
+        scopes: [Files.ReadWrite, User.Read, offline_access]
+        authEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+        tokenEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+        token: '{= _global.excelToken =}'
+      destination: microsoftToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.excelToken
+        value: '{= microsoftToken =}'
+
+    - group: excel
+      name: getWorkbook
+      label: Read the workbook's sheets
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook }}'
+      destination: info
+
+    - group: excel
+      name: getRows
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ info.id }}'
+        range: '{{ sheet }}'
+      destination: rows
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const name = sheet || info.sheets[0]?.name;
+          if (sheet && !info.sheets.some((s) => s.name === sheet)) {
+            throw new Error(`"${info.name}" has no sheet "${sheet}". Sheets: ${info.sheets.map((s) => s.name).join(', ')}`);
+          }
+          const columns = rows.length ? Object.keys(rows[0]).filter((k) => k !== '_row') : [];
+          const summary = rows.length === 0
+            ? `The "${name}" sheet of "${info.name}" has no rows.`
+            : `The "${name}" sheet of "${info.name}" has ${rows.length} row${rows.length === 1 ? '' : 's'} ` +
+              `with the columns ${columns.join(', ')}.`;
+          return { columns, rowCount: rows.length, summary };
+        context:
+          rows: '{= rows =}'
+          info: '{= info =}'
+          sheet: '{{ sheet }}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: columns
+        value: '{= result.columns =}'
+    - group: variable
+      name: set
+      params:
+        name: rowCount
+        value: '{= result.rowCount =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

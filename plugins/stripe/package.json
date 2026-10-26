@@ -1,0 +1,9 @@
+{
+  "name": "tipeline-plugin-stripe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Stripe customers, payment links, payments, invoices, subscriptions and refunds for Tipeline.",
+  "main": "index.mjs",
+  "dependencies": {}
+}

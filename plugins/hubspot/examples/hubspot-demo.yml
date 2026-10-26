@@ -1,0 +1,163 @@
+version: 1.0.0
+name: 'Test: HubSpot plugin'
+description: >
+  Runs every hubspot action in your CRM: creates (then updates) a "Tipeline test"
+  contact at tipeline-test@example.com, reads and searches it, creates a test company and
+  links the contact to it, creates a deal for them and moves it to Closed won, adds a
+  note, then moves the note, deal, company and contact to the recycling bin. Leaves them
+  there (HubSpot empties it after 90 days). No emails are sent.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the HubSpot plugin on.
+    2. In HubSpot (the free CRM works), create a private app (Settings → Integrations →
+       Private Apps, or Development → Legacy apps) with the scopes
+       crm.objects.contacts.read/write, crm.objects.companies.read/write,
+       crm.objects.deals.read/write and crm.schemas.deals.read.
+    3. Put its access token in ~/Tipeline/.env as HUBSPOT_TOKEN=pat-….
+author: Tipeline
+tags: [test, hubspot]
+
+pipeline:
+  variables:
+    - { type: object, name: contact, value: {} }
+    - { type: object, name: again, value: {} }
+    - { type: object, name: fetched, value: {} }
+    - { type: array, name: contacts, value: [] }
+    - { type: object, name: company, value: {} }
+    - { type: array, name: companies, value: [] }
+    - { type: object, name: deal, value: {} }
+    - { type: object, name: won, value: {} }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: note, value: {} }
+
+  actions:
+    - group: hubspot
+      name: createOrUpdateContact
+      label: Create the contact
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        email: tipeline-test@example.com
+        firstname: Tipeline
+        lastname: Test
+      destination: contact
+
+    - group: hubspot
+      name: createOrUpdateContact
+      label: Update the same contact
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        email: tipeline-test@example.com
+        properties: { jobtitle: 'Demo contact' }
+      destination: again
+
+    - group: hubspot
+      name: getContact
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        contact: tipeline-test@example.com
+        properties: email, firstname, lastname, jobtitle
+      destination: fetched
+
+    # New records take a few seconds to appear in search, so this may find 0.
+    - group: hubspot
+      name: searchContacts
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        query: tipeline-test
+        maxResults: 5
+      destination: contacts
+
+    - group: hubspot
+      name: createCompany
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        name: Tipeline Test Company
+      destination: company
+
+    - group: hubspot
+      name: searchCompanies
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        maxResults: 5
+      destination: companies
+
+    - group: hubspot
+      name: associate
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        fromType: contact
+        fromId: '{{ contact.id }}'
+        toType: company
+        toId: '{{ company.id }}'
+
+    - group: hubspot
+      name: createDeal
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        name: Tipeline test deal
+        stage: Appointment scheduled
+        amount: 1234
+        contact: tipeline-test@example.com
+        company: '{{ company.id }}'
+      destination: deal
+
+    - group: hubspot
+      name: updateDealStage
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        deal: '{{ deal.id }}'
+        stage: Closed won
+      destination: won
+
+    - group: hubspot
+      name: updateRecord
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        objectType: deal
+        id: '{{ deal.id }}'
+        properties: { amount: 2000 }
+      destination: updated
+
+    - group: hubspot
+      name: createNote
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        body: '<p>Tipeline test note</p>'
+        contact: '{{ contact.id }}'
+        deal: '{{ deal.id }}'
+      destination: note
+
+    - group: hubspot
+      name: archiveRecord
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        objectType: note
+        id: '{{ note.id }}'
+    - group: hubspot
+      name: archiveRecord
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        objectType: deal
+        id: '{{ deal.id }}'
+    - group: hubspot
+      name: archiveRecord
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        objectType: company
+        id: '{{ company.id }}'
+    - group: hubspot
+      name: archiveRecord
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        objectType: contact
+        id: '{{ contact.id }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Contact {{ contact.id }} created (new: {{ contact.new }}) and updated (new:
+          {{ again.new }}); job title now "{{ fetched.jobtitle }}". Search found
+          {{ contacts | size }} contacts and {{ companies | size }} companies. Company
+          {{ company.id }}, deal {{ deal.id }} moved to {{ won.stageLabel }} with amount
+          {{ updated.amount }}, note {{ note.id }}. All four are in the recycling bin.

@@ -1,0 +1,143 @@
+version: 1.0.0
+name: 'Test: Stripe plugin'
+description: >
+  Runs every stripe action in test mode: creates a "Tipeline test" customer and finds
+  it, makes a payment link and turns it off, pays $5 with Stripe's test card (a direct
+  API call, since the plugin doesn't take card payments), lists payments and refunds $2
+  of that one, creates a finalized invoice and voids it, and lists subscriptions. Leaves
+  the test customer, product, refunded payment and void invoice in your test data
+  (Developers → Delete all test data clears them). Never use a live key here.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Stripe plugin on.
+    2. In the Stripe Dashboard, switch to Test mode, open Developers → API keys and copy
+       the secret key (sk_test_…).
+    3. Put it in ~/Tipeline/.env as STRIPE_SECRET_KEY=sk_test_….
+author: Tipeline
+tags: [test, stripe]
+
+pipeline:
+  variables:
+    - { type: object, name: customer, value: {} }
+    - { type: array, name: customers, value: [] }
+    - { type: object, name: link, value: {} }
+    - { type: object, name: linkOff, value: {} }
+    - { type: object, name: payment, value: {} }
+    - { type: array, name: payments, value: [] }
+    - { type: object, name: refund, value: {} }
+    - { type: object, name: invoice, value: {} }
+    - { type: object, name: voided, value: {} }
+    - { type: array, name: subscriptions, value: [] }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Make sure this is a test key
+      params:
+        code: |
+          if (!key.startsWith('sk_test_') && !key.startsWith('rk_test_')) {
+            throw new Error('STRIPE_SECRET_KEY is not a test key (sk_test_…). This demo only runs in test mode.');
+          }
+          return true;
+        context:
+          key: '{{ _env.STRIPE_SECRET_KEY }}'
+
+    - group: stripe
+      name: createCustomer
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        email: tipeline-test@example.com
+        name: Tipeline Test
+        metadata: { source: 'tipeline-demo' }
+      destination: customer
+
+    - group: stripe
+      name: searchCustomers
+      label: List the newest customers
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        maxResults: 5
+      destination: customers
+
+    - group: stripe
+      name: createPaymentLink
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        productName: Tipeline test product
+        amount: 9.99
+        currency: usd
+      destination: link
+
+    - group: stripe
+      name: deactivatePaymentLink
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        paymentLink: '{{ link.id }}'
+      destination: linkOff
+
+    - group: http
+      name: request
+      label: Pay $5 with the test card
+      params:
+        url: https://api.stripe.com/v1/payment_intents
+        method: post
+        headers:
+          Authorization: 'Bearer {{ _env.STRIPE_SECRET_KEY }}'
+          Content-Type: application/x-www-form-urlencoded
+        data: 'amount=500&currency=usd&customer={{ customer.id }}&payment_method=pm_card_visa&confirm=true&automatic_payment_methods[enabled]=true&automatic_payment_methods[allow_redirects]=never&description=Tipeline%20test%20payment'
+        responseType: json
+      destination: payment
+
+    - group: stripe
+      name: listPayments
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        customer: '{{ customer.id }}'
+        status: succeeded
+      destination: payments
+
+    - group: stripe
+      name: createRefund
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        payment: '{{ payments.first.id }}'
+        amount: 2
+        reason: requested_by_customer
+      destination: refund
+
+    - group: stripe
+      name: createInvoice
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        customer: '{{ customer.id }}'
+        items:
+          - { description: 'Tipeline test design', amount: 500 }
+          - { description: 'Tipeline test hosting', amount: 20, quantity: 12 }
+        finalize: finalize
+        description: Made by the Tipeline demo.
+      destination: invoice
+
+    - group: stripe
+      name: voidInvoice
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        invoice: '{{ invoice.id }}'
+      destination: voided
+
+    - group: stripe
+      name: listSubscriptions
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        maxResults: 5
+      destination: subscriptions
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Customer {{ customer.id }} created ({{ customers | size }} newest listed). Payment
+          link {{ link.url }} made and turned off (active: {{ linkOff.active }}). Paid
+          {{ payments.first.amount }} {{ payments.first.currency }}; refunded
+          {{ refund.amount }} ({{ refund.status }}). Invoice {{ invoice.number }} for
+          {{ invoice.total }} {{ invoice.currency }} finalized and {{ voided.status }}.
+          {{ subscriptions | size }} subscriptions.

@@ -1,0 +1,108 @@
+version: 1.0.0
+name: 'Slack: Post a message to a channel'
+description: |
+  Posts a message to a Slack channel or person as your Slack app's bot, optionally as a
+  reply in a thread. Returns the message's link and timestamp, and a summary.
+
+  Needs the Slack plugin (group slack) from the hub and a bot token in SLACK_BOT_TOKEN
+  (~/Tipeline/.env), from a Slack app with the chat:write and channels:read scopes. Invite
+  the bot to the channel first (/invite @yourbot). Other workflows can call it to send
+  notifications.
+author: Tipeline
+tags: [slack, message, post, notify, notification, alert, chat, channel, send]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: channel
+      label: Channel
+      description: 'The channel name (#general), ID or link, or a person''s member ID for a direct message.'
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: text
+      label: Message
+      description: 'The text. Slack formatting works: *bold*, _italic_, <https://example.com|links>.'
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: thread
+      label: Reply to
+      description: The link (or ts) of a message in the channel to reply to in its thread. Empty = a new message.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: Where the message was posted.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: link
+      label: Link
+      description: The posted message's link.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: ts
+      label: Message timestamp
+      description: Slack's id for the message (ts), to reply to or update it later.
+      value: ''
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: sent, value: {}, visibility: private }
+
+  actions:
+    - group: flow
+      name: ifConditional
+      label: Reply in a thread
+      params:
+        firstOperand: '{{ thread }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: slack
+            name: replyInThread
+            params:
+              botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+              ts: '{{ thread }}'
+              channel: '{{ channel }}'
+              text: '{{ text }}'
+            destination: sent
+    - group: flow
+      name: elseConditional
+      label: Or post a new message
+      params:
+        actions:
+          - group: slack
+            name: sendMessage
+            params:
+              botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+              channel: '{{ channel }}'
+              text: '{{ text }}'
+            destination: sent
+
+    - group: variable
+      name: set
+      params:
+        name: link
+        value: '{{ sent.link }}'
+    - group: variable
+      name: set
+      params:
+        name: ts
+        value: '{{ sent.ts }}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: 'Posted {% if thread != "" %}a reply in the thread{% else %}to {{ channel }}{% endif %}: {{ sent.link }}'

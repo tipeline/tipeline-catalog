@@ -1,0 +1,9 @@
+{
+  "name": "tipeline-plugin-github",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GitHub issues, pull requests, files, releases and Actions (REST API) for Tipeline.",
+  "main": "index.mjs",
+  "dependencies": {}
+}

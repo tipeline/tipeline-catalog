@@ -1,0 +1,158 @@
+version: 1.0.0
+name: 'Test: Excel plugin'
+description: >
+  Runs every excel action against your OneDrive: creates a new workbook called
+  "Tipeline test …" at the top of your OneDrive, writes column names, appends rows, reads
+  them back, finds and updates a row, adds and clears a sheet, and prints the workbook's
+  link. Delete the workbook afterwards.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Excel plugin on.
+    2. Register an app in https://entra.microsoft.com (see the Outlook demo for the
+       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/Tipeline/.env.
+    3. Optional: create a global variable "excelToken" (type OAuth Token) so the sign-in
+       is reused on the next run.
+author: Tipeline
+tags: [test, microsoft, excel, spreadsheet]
+
+pipeline:
+  variables:
+    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: string, name: stamp, value: '' }
+    - { type: object, name: workbook, value: {} }
+    - { type: object, name: appended, value: {} }
+    - { type: array, name: rows, value: [] }
+    - { type: array, name: unpaid, value: [] }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: sheet, value: {} }
+    - { type: object, name: cleared, value: {} }
+    - { type: object, name: info, value: {} }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Microsoft
+      params:
+        type: oauth2
+        clientId: '{{ _env.MICROSOFT_CLIENT_ID }}'
+        clientSecret: '{{ _env.MICROSOFT_CLIENT_SECRET }}'
+        scopes: [Files.ReadWrite, User.Read, offline_access]
+        authEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+        tokenEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+        token: '{= _global.excelToken =}'
+      destination: microsoftToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.excelToken
+        value: '{= microsoftToken =}'
+
+    - group: script
+      name: runScript
+      label: Name this test run
+      params:
+        code: return new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '-');
+      destination: stamp
+
+    - group: excel
+      name: createWorkbook
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        name: 'Tipeline test {{ stamp }}'
+        sheets: Orders
+      destination: workbook
+
+    - group: excel
+      name: updateRange
+      label: Write the column names
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        range: 'Orders!A1'
+        values: [['Customer', 'Total', 'Status']]
+
+    - group: excel
+      name: appendRows
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        sheet: Orders
+        rows:
+          - { Customer: 'Ana', Total: 120, Status: 'Paid' }
+          - { Customer: 'Bo', Total: 75.5, Status: 'Unpaid' }
+          - ['Cy', 300, 'Unpaid']
+      destination: appended
+
+    - group: excel
+      name: getRows
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        range: Orders
+      destination: rows
+
+    - group: excel
+      name: findRows
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        range: Orders
+        column: Status
+        value: unpaid
+      destination: unpaid
+
+    - group: excel
+      name: updateRow
+      label: Mark the first unpaid row as paid
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        sheet: Orders
+        row: '{{ unpaid.first._row }}'
+        values: { Status: 'Paid' }
+      destination: updated
+
+    - group: excel
+      name: addSheet
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        name: Scratch
+      destination: sheet
+
+    - group: excel
+      name: updateRange
+      label: Fill the new sheet
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        range: 'Scratch!A1'
+        values: [['to be cleared', 1], ['also cleared', 2]]
+
+    - group: excel
+      name: clearRange
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+        range: 'Scratch!A1:B2'
+      destination: cleared
+
+    - group: excel
+      name: getWorkbook
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        workbook: '{{ workbook.id }}'
+      destination: info
+
+    - group: system
+      name: message
+      params:
+        text: >
+          {{ info.name }} has sheets {{ info.sheets | map: 'name' | join: ', ' }}.
+          Read {{ rows | size }} rows; {{ unpaid | size }} were unpaid and row {{ updated.row }}
+          is now paid. Open it: {{ info.url }}

@@ -1,0 +1,91 @@
+version: 1.0.0
+name: 'Test: Twilio plugin'
+description: >
+  Runs every twilio action against your own phone: texts you a "Tipeline test" SMS,
+  sends you a WhatsApp message through the sandbox, waits, reads the SMS back and lists
+  recent messages, then calls you and says a short sentence. Uses a little trial credit
+  (about $0.03); nothing to clean up.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Twilio plugin on.
+    2. Sign up at twilio.com (the trial is free), get a phone number, and verify your own
+       mobile under Phone Numbers → Verified Caller IDs.
+    3. WhatsApp: Console → Messaging → Try it out → Send a WhatsApp message, and send the
+       join code from your phone to +14155238886.
+    4. In ~/Tipeline/.env set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (Console home page),
+       TWILIO_FROM=<your Twilio number> and TWILIO_TO=<your verified mobile>, both like
+       +14155550123.
+author: Tipeline
+tags: [test, twilio]
+
+pipeline:
+  variables:
+    - { type: object, name: sms, value: {} }
+    - { type: object, name: whatsapp, value: {} }
+    - { type: object, name: fetched, value: {} }
+    - { type: array, name: recent, value: [] }
+    - { type: object, name: call, value: {} }
+
+  actions:
+    - group: twilio
+      name: sendSms
+      params:
+        accountSid: '{{ _env.TWILIO_ACCOUNT_SID }}'
+        authToken: '{{ _env.TWILIO_AUTH_TOKEN }}'
+        from: '{{ _env.TWILIO_FROM }}'
+        to: '{{ _env.TWILIO_TO }}'
+        body: Tipeline test SMS
+      destination: sms
+
+    - group: twilio
+      name: sendWhatsApp
+      params:
+        accountSid: '{{ _env.TWILIO_ACCOUNT_SID }}'
+        authToken: '{{ _env.TWILIO_AUTH_TOKEN }}'
+        from: '+14155238886'
+        to: '{{ _env.TWILIO_TO }}'
+        body: Tipeline test WhatsApp message ✓
+      destination: whatsapp
+
+    # Gives Twilio time to deliver the SMS, so its status is final.
+    - group: flow
+      name: wait
+      params:
+        timeout: 8000
+
+    - group: twilio
+      name: getMessage
+      params:
+        accountSid: '{{ _env.TWILIO_ACCOUNT_SID }}'
+        authToken: '{{ _env.TWILIO_AUTH_TOKEN }}'
+        messageSid: '{{ sms.sid }}'
+      destination: fetched
+
+    - group: twilio
+      name: listMessages
+      params:
+        accountSid: '{{ _env.TWILIO_ACCOUNT_SID }}'
+        authToken: '{{ _env.TWILIO_AUTH_TOKEN }}'
+        to: '{{ _env.TWILIO_TO }}'
+        maxResults: 5
+      destination: recent
+
+    - group: twilio
+      name: makeCall
+      params:
+        accountSid: '{{ _env.TWILIO_ACCOUNT_SID }}'
+        authToken: '{{ _env.TWILIO_AUTH_TOKEN }}'
+        from: '{{ _env.TWILIO_FROM }}'
+        to: '{{ _env.TWILIO_TO }}'
+        text: This is a Tipeline test call. Goodbye.
+        ringSeconds: 20
+      destination: call
+
+    - group: system
+      name: message
+      params:
+        text: >
+          SMS {{ sms.sid }} is {{ fetched.status }}{% if fetched.errorCode %} (error
+          {{ fetched.errorCode }}){% endif %}. WhatsApp {{ whatsapp.sid }} is {{ whatsapp.status }}.
+          {{ recent | size }} recent messages to your number. Call {{ call.sid }} is
+          {{ call.status }}; answer it to hear the test sentence.

@@ -1,0 +1,113 @@
+version: 1.0.0
+name: 'Test: Microsoft Teams plugin'
+description: >
+  Runs every teams action with a work or school account: lists your teams and the test
+  team's channels, posts a "Tipeline test" message in the test channel, replies to it,
+  lists your chats, and, if TEAMS_CHAT_TO is set, sends that person a chat message.
+  Leaves the channel message, its reply and the chat message (Graph only lets admins
+  delete messages); use a test channel and a test colleague or second account.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Microsoft Teams plugin on.
+    2. Register an app in https://entra.microsoft.com (see the Outlook demo for the
+       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/Tipeline/.env.
+       Sign in with a work or school account; personal accounts have no Teams API.
+    3. In ~/Tipeline/.env set TEAMS_TEAM=<a test team's name>, TEAMS_CHANNEL=<a channel
+       in it, e.g. General>, and optionally TEAMS_CHAT_TO=<a test colleague's email>.
+    4. Optional: create a global variable "teamsToken" (type OAuth Token) so the sign-in
+       is reused on the next run.
+author: Tipeline
+tags: [test, microsoft, teams, chat]
+
+pipeline:
+  variables:
+    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: array, name: myTeams, value: [] }
+    - { type: array, name: channels, value: [] }
+    - { type: object, name: posted, value: {} }
+    - { type: object, name: reply, value: {} }
+    - { type: array, name: chats, value: [] }
+    - { type: object, name: chatMessage, value: {} }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Microsoft
+      params:
+        type: oauth2
+        clientId: '{{ _env.MICROSOFT_CLIENT_ID }}'
+        clientSecret: '{{ _env.MICROSOFT_CLIENT_SECRET }}'
+        scopes: [Team.ReadBasic.All, Channel.ReadBasic.All, ChannelMessage.Send, Chat.ReadWrite, User.Read, offline_access]
+        authEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+        tokenEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+        token: '{= _global.teamsToken =}'
+      destination: microsoftToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.teamsToken
+        value: '{= microsoftToken =}'
+
+    - group: teams
+      name: listTeams
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+      destination: myTeams
+
+    - group: teams
+      name: listChannels
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        team: '{{ _env.TEAMS_TEAM }}'
+      destination: channels
+
+    - group: teams
+      name: sendChannelMessage
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        team: '{{ _env.TEAMS_TEAM }}'
+        channel: '{{ _env.TEAMS_CHANNEL }}'
+        subject: Tipeline test
+        html: '<p>Posted by the <b>Tipeline</b> Teams demo.</p>'
+      destination: posted
+
+    - group: teams
+      name: replyToChannelMessage
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        message: '{{ posted.id }}'
+        team: '{{ posted.teamId }}'
+        channel: '{{ posted.channelId }}'
+        text: Tipeline test reply.
+      destination: reply
+
+    - group: teams
+      name: listChats
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        maxResults: 10
+      destination: chats
+
+    # Skipped when TEAMS_CHAT_TO isn't set.
+    - group: teams
+      name: sendChatMessage
+      onError: continue
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        to: '{{ _env.TEAMS_CHAT_TO }}'
+        text: Tipeline test chat message.
+      destination: chatMessage
+
+    - group: system
+      name: message
+      params:
+        text: >
+          You're in {{ myTeams | size }} teams; {{ _env.TEAMS_TEAM }} has
+          {{ channels | size }} channels. Posted {{ posted.link }} and replied. You have
+          {{ chats | size }} recent chats.{% if chatMessage.id %} Sent a chat message to
+          {{ _env.TEAMS_CHAT_TO }}.{% endif %}

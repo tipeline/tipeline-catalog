@@ -1,0 +1,136 @@
+version: 1.0.0
+name: 'Stripe: Payments received between two dates'
+description: |
+  Successful Stripe payments between two dates, optionally for one customer. Returns each
+  payment's amount, currency, customer, description, date and link, the total per
+  currency, how many there are, and a summary.
+
+  Needs the Stripe plugin (group stripe) from the hub and a secret key in
+  STRIPE_SECRET_KEY (~/Tipeline/.env); a test key (sk_test_…) shows test payments.
+author: Tipeline
+tags: [stripe, payments, revenue, sales, charges, income, money, transactions]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: date
+      name: dateFrom
+      label: From
+      description: First day to include. Empty = 30 days ago.
+      visibility: public
+    - type: date
+      name: dateTo
+      label: To
+      description: Last day to include. Empty = today.
+      visibility: public
+    - type: string
+      name: customer
+      label: Customer
+      description: Only this customer's payments, by email or customer id (cus_…). Empty = everyone.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many payments there were and the total per currency.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Payments
+      description: Number of successful payments, at most 1000.
+      value: 0
+      visibility: public
+      output: true
+    - type: object
+      name: totals
+      label: Totals
+      description: 'The total received per currency, e.g. { "usd": 1250.5 }.'
+      value: {}
+      visibility: public
+      output: true
+    - type: array
+      name: payments
+      label: Payments
+      description: Each payment with id, amount, currency, customer, description, created and url, newest first.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: range, value: {}, visibility: private }
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Work out the days
+      params:
+        code: |
+          const day = (d) => new Date(d).toISOString().slice(0, 10);
+          const localDay = (d) => d.toLocaleDateString('sv');
+          const to = dateTo ? day(dateTo) : localDay(new Date());
+          const from = dateFrom ? day(dateFrom) : localDay(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
+          // The end of the last day, in this computer's time zone.
+          const end = new Date(`${to}T23:59:59`).toISOString();
+          return { from, to, start: new Date(`${from}T00:00:00`).toISOString(), end };
+        context:
+          dateFrom: '{= dateFrom =}'
+          dateTo: '{= dateTo =}'
+      destination: range
+
+    - group: stripe
+      name: listPayments
+      params:
+        secretKey: '{{ _env.STRIPE_SECRET_KEY }}'
+        customer: '{{ customer }}'
+        status: succeeded
+        after: '{{ range.start }}'
+        before: '{{ range.end }}'
+        maxResults: 1000
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const payments = found.map(({ id, amountReceived, currency, customer, description, created, url }) =>
+            ({ id, amount: amountReceived, currency, customer, description, created, url }));
+          const totals = {};
+          for (const p of payments) totals[p.currency] = Math.round(((totals[p.currency] ?? 0) + p.amount) * 100) / 100;
+          const money = Object.entries(totals).map(([c, n]) => `${n.toLocaleString('en-US')} ${c.toUpperCase()}`).join(' and ');
+          const period = range.from === range.to ? `on ${range.from}` : `from ${range.from} to ${range.to}`;
+          const summary = payments.length === 0
+            ? `No successful payments ${period}.`
+            : `${payments.length}${payments.length === 1000 ? '+' : ''} payment${payments.length === 1 ? '' : 's'} ${period}, totalling ${money}.`;
+          return { payments, totals, count: payments.length, summary };
+        context:
+          found: '{= found =}'
+          range: '{= range =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: payments
+        value: '{= result.payments =}'
+    - group: variable
+      name: set
+      params:
+        name: totals
+        value: '{= result.totals =}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

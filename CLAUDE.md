@@ -120,10 +120,17 @@ as `{{ _env.NAME }}`), `~/Tipeline/.database/tipeline.db` (SQLite, the user's re
   the export with `actions`, `params`, `returns`, `docs`.
 - Errors: `<group>.<action>: "<param>" param is required` style, saying what to do.
 - Accept what people paste: Google actions take URLs as well as IDs (`*IdOf` helpers).
-- Plugins never do OAuth. Google actions take `accessToken`; workflows sign in with
-  `api.auth`. Google token globals, one per product, same scope everywhere:
+- Plugins never do OAuth. Google and Microsoft actions take `accessToken`; workflows sign in
+  with `api.auth`. Google token globals, one per product, same scope everywhere:
   `gmailToken` (gmail.modify), `googleSheetsToken` (spreadsheets), `googleDriveToken`
   (drive), `googleCalendarToken` (calendar), `googleDocsToken` (documents + drive).
+  Microsoft (tenant `common`, `MICROSOFT_CLIENT_ID`/`MICROSOFT_CLIENT_SECRET`, private
+  variable `microsoftToken`): `outlookToken` (Mail.ReadWrite Mail.Send), `outlookCalendarToken`
+  (Calendars.ReadWrite), `oneDriveToken` and `excelToken` (Files.ReadWrite), `teamsToken`
+  (Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Send Chat.ReadWrite); every list
+  also has User.Read and offline_access. README "Microsoft sign-in" has the table.
+- Other services take their secret as a plain param read from `~/Tipeline/.env`; the
+  names are in README "Other services' credentials".
 - Hub workflows in `workflows/<id>.yml` (lowercase-dashes; the file name is the identifier),
   with `workflows/<id>.png` as the hub image (the logo of the plugin it uses).
   Apps in `apps/<id>.yml`. Demo workflows in `plugins/*/examples/` are never published.
@@ -272,11 +279,16 @@ export default {
 
 ## Integration roadmap
 
-The next plugins, in order: easiest to set up and test first. Each needs the user to create
-the test account and credential before it can be tested; ask which ones they have before
-starting one, and build only what they can test soon. The actions listed are the first set
-to build (based on what n8n offers for each service), not the limit. Check the provider's
-current API docs before writing each plugin: these APIs change (versions, deprecations).
+**All 12 rows below are built (2026-10-26), unit-tested only.** The user has accounts for
+all of them and asked for everything at once; the next job is running each demo against the
+real service and fixing what breaks. Kept for the gotchas and as the model for the next
+batch: build the easiest to set up and test first, ask which accounts the user has, and
+check the provider's current API docs first (these APIs change: versions, deprecations).
+
+API versions targeted: GitHub `2026-03-10`, Notion `2026-03-11` (data sources + Markdown
+endpoints), HubSpot date-versioned paths `/crm/objects/2026-09/…`, Jira enhanced search
+`/rest/api/3/search/jql`, Graph v1.0, Twilio 2010-04-01, Discord v10, Stripe unpinned
+(account default).
 
 | # | Plugin (`id` / group) | Sign-in (plugin param) | Test account | First actions |
 |---|---|---|---|---|
@@ -318,8 +330,14 @@ Credentials for these: plugins take the secret as a plain param. Workflows read 
 `~/Tipeline/.env` (`{{ _env.SLACK_BOT_TOKEN }}`, `TELEGRAM_BOT_TOKEN`, `GITHUB_TOKEN`,
 `NOTION_TOKEN`, `AIRTABLE_TOKEN`, `TRELLO_API_KEY` + `TRELLO_TOKEN`, `JIRA_SITE_URL` +
 `JIRA_EMAIL` + `JIRA_API_TOKEN`, `HUBSPOT_TOKEN`, `STRIPE_SECRET_KEY`, `TWILIO_ACCOUNT_SID` +
-`TWILIO_AUTH_TOKEN`). Confirm these names with the user before the first one, then keep them,
-and add them to the README.
+`TWILIO_AUTH_TOKEN`), confirmed with the user. Added while building: `TELEGRAM_CHAT_ID`,
+`DISCORD_WEBHOOK_URL`, `DISCORD_BOT_TOKEN`, `TWILIO_FROM`, `MICROSOFT_CLIENT_ID` +
+`MICROSOFT_CLIENT_SECRET`, and demo-only test targets (listed in the README).
+
+Logos: Commons had full-colour icons for Telegram, Slack, GitHub, Notion and the 2025
+Microsoft set; the rest (Discord, Airtable, Trello, Jira, HubSpot, Stripe, Twilio) are
+Simple Icons (CC0) in the brand colour. Rendered to 512×512 with `@resvg/resvg-js` in a
+scratch folder (not a repo dependency). `outlook-calendar` uses the Outlook icon.
 
 Later candidates: Dropbox, Asana, ClickUp, Todoist, monday.com, Mailchimp, Shopify,
 WooCommerce, Zoom, YouTube, WhatsApp Business (Meta Cloud API). Skip what Core already
@@ -339,17 +357,23 @@ covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
 `scripts/lib.mjs` holds the shared paths and loaders; `check.mjs` also validates each
 plugin's docs examples and every plugin step in every YAML against that action's schema.
 
-## Status (2026-10-25)
+## Status (2026-10-26)
 
 - Plugins: `drupal` 1.0.6, `gmail`, `google-calendar`, `google-docs`, `google-drive`,
-  `google-sheets` (all 1.0.1, with logos from Wikimedia Commons). Hub workflows: `gmail-unread-emails`, `calendar-events`,
-  `sheets-rows`, `drive-folder-files`, `docs-from-template`, `docs-document-text`. No apps yet.
-- All 44 unit tests pass; `check --cli` passes. All are published to `~/Tipeline/hub` and
-  synced into `~/Tipeline/plugins`.
-- **None of the Google plugins has run against a real Google account yet.** The user is
-  setting up OAuth credentials; `~/Tipeline/.env` has no `GOOGLE_CLIENT_ID` yet. Expect
-  fixes from the first real runs.
-- Nothing is committed (no first commit yet).
+  `google-sheets` (all 1.0.1), and at 1.0.0 the whole roadmap: `telegram`, `slack`,
+  `discord`, `github`, `notion`, `airtable`, `trello`, `jira`, `hubspot`, `stripe`, `twilio`,
+  `outlook`, `outlook-calendar`, `onedrive`, `excel`, `teams`. All have logos.
+- Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`,
+  `drive-folder-files`, `docs-from-template`, `docs-document-text`, `outlook-unread-emails`,
+  `excel-rows`, `slack-send-message`, `telegram-send-message`, `github-open-issues`,
+  `notion-database-rows`, `airtable-records`, `jira-issues`, `hubspot-contacts`,
+  `stripe-payments`. No apps yet.
+- All 188 unit tests pass; `check --cli` passes with 0 errors, 0 warnings. Everything is
+  published to `~/Tipeline/hub` and synced into `~/Tipeline/plugins` (new plugins start
+  turned off).
+- **No plugin has run against a real account yet**, Google included. `~/Tipeline/.env`
+  has none of the credentials. Expect fixes from the first real runs.
+- The Google and Drupal plugins are committed; the 16 new plugins and 10 workflows aren't.
 - The user's older custom Google Docs plugin (charts, used by their Lighthouse workflows)
   was renamed on this machine to `~/Tipeline/plugins/google-docs-custom`, group
   `googledocscustom`, so the new `google-docs` could take the `googledocs` name. Its
@@ -358,9 +382,8 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Open follow-ups
 
-- Run every Google demo against a real account and fix what breaks.
-- Next integrations: see [Integration roadmap](#integration-roadmap). The user needs to
-  create the test accounts first.
+- Run every demo against a real account and fix what breaks (Google ones too).
+- Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.

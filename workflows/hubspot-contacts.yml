@@ -1,0 +1,119 @@
+version: 1.0.0
+name: 'HubSpot: Contacts matching a search'
+description: |
+  HubSpot CRM contacts matching a name, email or company search, optionally only in one
+  lifecycle stage (lead, customer...). Returns each contact's name, email, company, phone,
+  stage and link, how many there are, and a summary.
+
+  Needs the HubSpot plugin (group hubspot) from the hub and a private app token with
+  crm.objects.contacts.read in HUBSPOT_TOKEN (~/Tipeline/.env).
+author: Tipeline
+tags: [hubspot, contacts, crm, leads, customers, people, sales, prospects]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: search
+      label: Search
+      description: Words in a contact's name, email, phone or company. Empty = all contacts.
+      value: ''
+      visibility: public
+    - type: string
+      name: stage
+      label: Lifecycle stage
+      description: Only contacts in this stage, e.g. lead, marketingqualifiedlead, opportunity, customer. Empty = any.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many contacts matched and their most common companies.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Contacts
+      description: Number of contacts found, at most 200.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: contacts
+      label: Contacts
+      description: Each contact with id, name, email, company, phone, stage, updatedAt and url, most recently changed first.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: filters, value: {}, visibility: private }
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Build the filters
+      params:
+        code: |
+          return stage.trim() ? { lifecyclestage: stage.trim().toLowerCase().replace(/\s+/g, '') } : {};
+        context:
+          stage: '{{ stage }}'
+      destination: filters
+
+    - group: hubspot
+      name: searchContacts
+      params:
+        token: '{{ _env.HUBSPOT_TOKEN }}'
+        query: '{{ search }}'
+        filters: '{= filters =}'
+        properties: email, firstname, lastname, company, phone, lifecyclestage, lastmodifieddate
+        maxResults: 200
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const contacts = found.map((c) => ({
+            id: c.id,
+            name: [c.firstname, c.lastname].filter(Boolean).join(' '),
+            email: c.email ?? '',
+            company: c.company ?? '',
+            phone: c.phone ?? '',
+            stage: c.lifecyclestage ?? '',
+            updatedAt: c.updatedAt,
+            url: `https://app.hubspot.com/contacts/_/record/0-1/${c.id}`,
+          }));
+          const counts = {};
+          for (const c of contacts) if (c.company) counts[c.company] = (counts[c.company] ?? 0) + 1;
+          const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([co, n]) => `${co} (${n})`);
+          const summary = contacts.length === 0
+            ? 'No contacts match.'
+            : `${contacts.length}${contacts.length === 200 ? '+' : ''} contact${contacts.length === 1 ? '' : 's'}` +
+              (top.length ? `, mostly at ${top.join(', ')}` : '') + '.';
+          return { contacts, count: contacts.length, summary };
+        context:
+          found: '{= found =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: contacts
+        value: '{= result.contacts =}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

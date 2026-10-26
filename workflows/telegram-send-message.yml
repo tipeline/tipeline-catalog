@@ -1,0 +1,90 @@
+version: 1.0.0
+name: 'Telegram: Send a message to a chat'
+description: |
+  Sends a text message from your Telegram bot to a person, group or channel. Returns the
+  message's id and date, and a summary.
+
+  Needs the Telegram plugin (group telegram) from the hub and a bot token from @BotFather
+  in TELEGRAM_BOT_TOKEN (~/Tipeline/.env). A person must have pressed Start in the bot
+  before it can message them; their chat id is in TELEGRAM_CHAT_ID if you set one. Other
+  workflows can call it to send notifications.
+author: Tipeline
+tags: [telegram, message, send, notify, notification, alert, bot, chat]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: chat
+      label: Chat
+      description: Chat id (a number; groups and channels start with -100) or @channelname. Empty = TELEGRAM_CHAT_ID.
+      value: ''
+      visibility: public
+    - type: string
+      name: text
+      label: Message
+      description: 'The text. HTML formatting works: <b>bold</b>, <i>italic</i>, <a href="https://…">links</a>.'
+      value: ''
+      required: true
+      visibility: public
+    - type: boolean
+      name: silent
+      label: Silent
+      description: Deliver without a notification sound.
+      value: false
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: Who the message went to.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: messageId
+      label: Message ID
+      description: Telegram's id for the sent message, to edit or delete it later.
+      value: 0
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: string, name: chatId, value: '', visibility: private }
+    - { type: object, name: sent, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Pick the chat
+      params:
+        code: |
+          const id = String(chat || fallback || '').trim();
+          if (!id) throw new Error('Pass a chat id, or set TELEGRAM_CHAT_ID in ~/Tipeline/.env');
+          return id;
+        context:
+          chat: '{{ chat }}'
+          fallback: '{{ _env.TELEGRAM_CHAT_ID }}'
+      destination: chatId
+
+    - group: telegram
+      name: sendMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ chatId }}'
+        text: '{{ text }}'
+        parseMode: HTML
+        silent: '{{ silent }}'
+      destination: sent
+
+    - group: variable
+      name: set
+      params:
+        name: messageId
+        value: '{= sent.messageId =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: 'Sent message {{ sent.messageId }} to {% if sent.chatTitle != "" %}{{ sent.chatTitle }}{% else %}chat {{ sent.chatId }}{% endif %}.'

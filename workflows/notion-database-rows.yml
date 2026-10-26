@@ -1,0 +1,131 @@
+version: 1.0.0
+name: 'Notion: Rows from a database'
+description: |
+  Reads the rows of a Notion database, optionally only those where one property has a
+  given value (such as Status = Done). Returns each row's title, link and properties as
+  plain values, the property names, how many rows there are, and a summary.
+
+  Needs the Notion plugin (group notion) from the hub and an internal integration token in
+  NOTION_TOKEN (~/Tipeline/.env). Share the database with the integration in Notion
+  (••• → Connections). Other workflows can call it to read a database.
+author: Tipeline
+tags: [notion, database, table, rows, pages, records, tasks, data]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: database
+      label: Database
+      description: The database's link (Copy link in Notion) or id.
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: property
+      label: Filter by property
+      description: A property name, e.g. Status. Empty = all rows.
+      value: ''
+      visibility: public
+    - type: string
+      name: value
+      label: Equal to
+      description: The value it must have, e.g. Done.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many rows matched and which properties they have.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: rowCount
+      label: Rows
+      description: Number of rows, at most 500.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: columns
+      label: Properties
+      description: The database's property names.
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: rows
+      label: Rows
+      description: Each row with id, title, url and properties (plain values by property name), newest first.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: filter, value: {}, visibility: private }
+    - { type: array, name: pages, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Build the filter
+      params:
+        code: |
+          return property ? { [property]: value } : {};
+        context:
+          property: '{{ property }}'
+          value: '{{ value }}'
+      destination: filter
+
+    - group: notion
+      name: queryDatabase
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        database: '{{ database }}'
+        filter: '{= filter =}'
+        sorts: created_time desc
+        maxResults: 500
+      destination: pages
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const rows = pages.map((p) => ({ id: p.id, title: p.title, url: p.url, properties: p.properties }));
+          const columns = rows.length ? Object.keys(rows[0].properties) : [];
+          const which = property ? ` where ${property} is "${value}"` : '';
+          const summary = rows.length === 0
+            ? `No rows${which}.`
+            : `${rows.length}${rows.length === 500 ? '+' : ''} row${rows.length === 1 ? '' : 's'}${which}, with the properties ${columns.join(', ')}.`;
+          return { rows, columns, rowCount: rows.length, summary };
+        context:
+          pages: '{= pages =}'
+          property: '{{ property }}'
+          value: '{{ value }}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: rows
+        value: '{= result.rows =}'
+    - group: variable
+      name: set
+      params:
+        name: columns
+        value: '{= result.columns =}'
+    - group: variable
+      name: set
+      params:
+        name: rowCount
+        value: '{= result.rowCount =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

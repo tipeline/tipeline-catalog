@@ -1,0 +1,145 @@
+version: 1.0.0
+name: 'Test: Outlook Calendar plugin'
+description: >
+  Runs every outlookcalendar action on your main calendar: lists your calendars, creates
+  a one-hour event tomorrow and an all-day event the day after, reads, updates and lists
+  them, checks your busy times (work or school accounts only; skipped on personal ones),
+  and deletes both events. No guests are invited and no emails
+  are sent.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Outlook Calendar plugin on.
+    2. Register an app in https://entra.microsoft.com (see the Outlook demo for the
+       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/Tipeline/.env.
+    3. Optional: create a global variable "outlookCalendarToken" (type OAuth Token) so
+       the sign-in is reused on the next run.
+author: Tipeline
+tags: [test, microsoft, outlook, calendar]
+
+pipeline:
+  variables:
+    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: object, name: days, value: {} }
+    - { type: array, name: calendars, value: [] }
+    - { type: object, name: meeting, value: {} }
+    - { type: object, name: allDay, value: {} }
+    - { type: object, name: fetched, value: {} }
+    - { type: object, name: updated, value: {} }
+    - { type: array, name: events, value: [] }
+    - { type: array, name: busy, value: [] }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Microsoft
+      params:
+        type: oauth2
+        clientId: '{{ _env.MICROSOFT_CLIENT_ID }}'
+        clientSecret: '{{ _env.MICROSOFT_CLIENT_SECRET }}'
+        scopes: [Calendars.ReadWrite, User.Read, offline_access]
+        authEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+        tokenEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+        token: '{= _global.outlookCalendarToken =}'
+      destination: microsoftToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.outlookCalendarToken
+        value: '{= microsoftToken =}'
+
+    - group: script
+      name: runScript
+      label: Work out the next two days
+      params:
+        code: |
+          const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('sv'); };
+          return { tomorrow: day(1), after: day(2) };
+      destination: days
+
+    - group: outlookcalendar
+      name: listCalendars
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+      destination: calendars
+
+    - group: outlookcalendar
+      name: createEvent
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        title: Tipeline test meeting
+        start: '{{ days.tomorrow }}T10:00'
+        end: '{{ days.tomorrow }}T11:00'
+        location: Online
+        description: Made by the Tipeline demo.
+        showAs: free
+      destination: meeting
+
+    - group: outlookcalendar
+      name: createEvent
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        title: Tipeline test all-day
+        start: '{{ days.after }}'
+        showAs: free
+      destination: allDay
+
+    - group: outlookcalendar
+      name: getEvent
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        eventId: '{{ meeting.id }}'
+      destination: fetched
+
+    - group: outlookcalendar
+      name: updateEvent
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        eventId: '{{ meeting.id }}'
+        title: Tipeline test meeting (moved)
+        start: '{{ days.tomorrow }}T15:00'
+        end: '{{ days.tomorrow }}T15:30'
+      destination: updated
+
+    - group: outlookcalendar
+      name: listEvents
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        from: '{{ days.tomorrow }}'
+        to: '{{ days.after }}'
+        query: Tipeline test
+      destination: events
+
+    # Personal Microsoft accounts don't have free/busy; the demo carries on.
+    - group: outlookcalendar
+      name: freeBusy
+      onError: continue
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        from: '{{ days.tomorrow }}'
+      destination: busy
+
+    - group: outlookcalendar
+      name: deleteEvent
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        eventId: '{{ meeting.id }}'
+    - group: outlookcalendar
+      name: deleteEvent
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        eventId: '{{ allDay.id }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          You have {{ calendars | size }} calendars. Created "{{ meeting.title }}" at
+          {{ meeting.start }} and an all-day event on {{ allDay.start }}, moved the meeting
+          to {{ updated.start }}, found {{ events | size }} test events, read your busy
+          times ({{ busy.first.busy | size }} busy blocks{% if busy.first.error %}; {{ busy.first.error }}{% endif %}),
+          and deleted both events.

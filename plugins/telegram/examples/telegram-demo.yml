@@ -1,0 +1,112 @@
+version: 1.0.0
+name: 'Test: Telegram plugin'
+description: >
+  Runs every telegram action with your bot: checks the token, reads the bot's new
+  messages, sends you a formatted message with buttons, edits it, sends a photo and a
+  document, then deletes all three messages. Leaves nothing behind in the chat.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Telegram plugin on.
+    2. In Telegram, talk to @BotFather, send /newbot and copy the token.
+    3. Open your bot in Telegram and press Start (a bot can't message you first).
+    4. Put TELEGRAM_BOT_TOKEN=<token> in ~/Tipeline/.env. Run this once: the first
+       message's chatId in the "Read new messages" step is your TELEGRAM_CHAT_ID. Add
+       it to ~/Tipeline/.env too, and run again.
+author: Tipeline
+tags: [test, telegram]
+
+pipeline:
+  variables:
+    - { type: object, name: bot, value: {} }
+    - { type: object, name: inbox, value: {} }
+    - { type: object, name: sent, value: {} }
+    - { type: object, name: edited, value: {} }
+    - { type: object, name: photo, value: {} }
+    - { type: object, name: document, value: {} }
+
+  actions:
+    - group: telegram
+      name: getMe
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+      destination: bot
+
+    # Left unread, so running the demo doesn't swallow messages a real
+    # workflow is waiting for.
+    - group: telegram
+      name: getUpdates
+      label: Read new messages
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        markAsRead: false
+      destination: inbox
+
+    - group: telegram
+      name: sendMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        text: '<b>Tipeline test</b> from {{ bot.username }}'
+        parseMode: HTML
+        buttons:
+          - { text: 'Tipeline', url: 'https://tipeline.com' }
+          - { text: 'Press me', data: 'tipeline-test' }
+      destination: sent
+
+    - group: telegram
+      name: editMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ sent.messageId }}'
+        text: '<b>Tipeline test</b> (edited, buttons removed)'
+        parseMode: HTML
+      destination: edited
+
+    - group: telegram
+      name: sendPhoto
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        photo: ../image.png
+        caption: Tipeline test photo
+        silent: true
+      destination: photo
+
+    - group: telegram
+      name: sendDocument
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        document: sample.txt
+        filename: tipeline-test.txt
+        caption: Tipeline test document
+        silent: true
+      destination: document
+
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ sent.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ photo.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ document.messageId }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Bot @{{ bot.username }} works. It has {{ inbox.count }} unread updates. Sent, edited
+          and deleted message {{ sent.messageId }}, photo {{ photo.messageId }} and document
+          {{ document.messageId }} in chat {{ sent.chatId }}.

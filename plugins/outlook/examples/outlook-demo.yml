@@ -1,0 +1,205 @@
+version: 1.0.0
+name: 'Test: Outlook plugin'
+description: >
+  Runs every outlook action on your own mailbox: reads your profile and folders, emails
+  yourself a "Tipeline test" message with an attachment, finds it, reads it, saves its
+  attachment, marks it read and unread, categorizes and flags it, replies to it, moves it
+  to Archive, makes a draft, and moves the test messages and the draft to Deleted Items.
+  Leaves the sent copies in Sent Items and the rest in Deleted Items. Only you get email.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Outlook plugin on.
+    2. Register an app at https://entra.microsoft.com → App registrations → New
+       registration: "Accounts in any organizational directory and personal Microsoft
+       accounts", redirect URI type Web, http://localhost:3000/oauth2callback. Under
+       Certificates & secrets, make a client secret.
+    3. Set MICROSOFT_CLIENT_ID (the Application ID) and MICROSOFT_CLIENT_SECRET (the
+       secret's Value) in ~/Tipeline/.env.
+    4. Optional: create a global variable "outlookToken" (type OAuth Token) so the
+       sign-in is reused on the next run.
+author: Tipeline
+tags: [test, microsoft, outlook, email]
+
+pipeline:
+  variables:
+    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: string, name: stamp, value: '' }
+    - { type: object, name: me, value: {} }
+    - { type: array, name: folders, value: [] }
+    - { type: object, name: sent, value: {} }
+    - { type: array, name: found, value: [] }
+    - { type: object, name: email, value: {} }
+    - { type: array, name: saved, value: [] }
+    - { type: object, name: tagged, value: {} }
+    - { type: object, name: archived, value: {} }
+    - { type: array, name: replies, value: [] }
+    - { type: object, name: draft, value: {} }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Microsoft
+      params:
+        type: oauth2
+        clientId: '{{ _env.MICROSOFT_CLIENT_ID }}'
+        clientSecret: '{{ _env.MICROSOFT_CLIENT_SECRET }}'
+        scopes: [Mail.ReadWrite, Mail.Send, User.Read, offline_access]
+        authEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+        tokenEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+        token: '{= _global.outlookToken =}'
+      destination: microsoftToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.outlookToken
+        value: '{= microsoftToken =}'
+
+    - group: script
+      name: runScript
+      label: Name this test run
+      params:
+        code: return new Date().toISOString().slice(0, 16).replace('T', ' ');
+      destination: stamp
+
+    - group: outlook
+      name: getProfile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+      destination: me
+
+    - group: outlook
+      name: listFolders
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+      destination: folders
+
+    - group: outlook
+      name: sendEmail
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        to: '{{ me.email }}'
+        subject: 'Tipeline test {{ stamp }}'
+        html: '<p>Sent by the <b>Tipeline</b> Outlook demo. Ñandú ✓</p>'
+        attachments: sample.txt
+      destination: sent
+
+    # Gives the message time to arrive in the inbox.
+    - group: flow
+      name: wait
+      params:
+        timeout: 10000
+
+    - group: outlook
+      name: searchMessages
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        folder: inbox
+        from: '{{ me.email }}'
+        maxResults: 5
+      destination: found
+
+    - group: outlook
+      name: getMessage
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ found.first.id }}'
+      destination: email
+
+    - group: outlook
+      name: saveAttachments
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ email.id }}'
+        folder: downloads
+      destination: saved
+
+    - group: outlook
+      name: markAsRead
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ email.id }}'
+    - group: outlook
+      name: markAsUnread
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ email.id }}'
+
+    - group: outlook
+      name: setCategories
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ email.id }}'
+        add: Tipeline test
+        flag: 'yes'
+      destination: tagged
+
+    - group: outlook
+      name: replyToMessage
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ email.id }}'
+        text: Tipeline test reply.
+
+    - group: outlook
+      name: moveMessage
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ email.id }}'
+        folder: archive
+      destination: archived
+
+    - group: outlook
+      name: createDraft
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        to: '{{ me.email }}'
+        subject: 'Tipeline test draft {{ stamp }}'
+        text: Not sent.
+      destination: draft
+
+    - group: flow
+      name: wait
+      params:
+        timeout: 8000
+
+    - group: outlook
+      name: searchMessages
+      label: Find the reply
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        query: 'subject:"Tipeline test {{ stamp }}"'
+        folder: inbox
+        maxResults: 5
+      destination: replies
+
+    - group: outlook
+      name: trashMessage
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ archived.id }}'
+    - group: outlook
+      name: trashMessage
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ draft.id }}'
+    - group: outlook
+      name: trashMessage
+      label: Trash the reply
+      onError: continue
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        messageId: '{{ replies.first.id }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Signed in as {{ me.email }} ({{ folders | size }} folders). Sent "{{ sent.subject }}",
+          found it, read {{ email.text | size }} characters, saved {{ saved | size }}
+          attachment to {{ saved.first.path }}, tagged it {{ tagged.categories | join: ', ' }},
+          replied, archived it, made a draft, and moved the test messages to Deleted Items.

@@ -1,0 +1,112 @@
+version: 1.0.0
+name: 'Test: Notion plugin'
+description: >
+  Runs every notion action: searches what the integration can see, adds a "Tipeline
+  test" row with Markdown content to your test database, finds it with a filter, updates
+  it, appends to it and reads it back as Markdown; then adds a sub-page to your test page
+  and moves both pages to the trash. Leaves the two pages in Notion's trash.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Notion plugin on.
+    2. At https://www.notion.so/profile/integrations create an internal integration with
+       Read, Update and Insert content, and copy its secret.
+    3. In Notion, make a test page, and inside it a database (Table) that keeps the
+       default "Name" and "Tags" columns. On the page, ••• → Connections → add your
+       integration (the database inside is shared with it too).
+    4. In ~/Tipeline/.env set NOTION_TOKEN=ntn_…, NOTION_PAGE=<the page's link> and
+       NOTION_DATABASE=<the database's link>.
+author: Tipeline
+tags: [test, notion]
+
+pipeline:
+  variables:
+    - { type: array, name: found, value: [] }
+    - { type: object, name: row, value: {} }
+    - { type: array, name: rows, value: [] }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: doc, value: {} }
+    - { type: object, name: subpage, value: {} }
+
+  actions:
+    - group: notion
+      name: search
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        maxResults: 10
+      destination: found
+
+    - group: notion
+      name: createPage
+      label: Add a database row
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        parent: '{{ _env.NOTION_DATABASE }}'
+        title: Tipeline test row
+        properties: { Tags: ['tipeline-test'] }
+        content: "## Plan\n\n- [ ] Write the demo\n- [x] Run it\n\n> Made by Tipeline."
+        icon: '🧪'
+      destination: row
+
+    - group: notion
+      name: queryDatabase
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        database: '{{ _env.NOTION_DATABASE }}'
+        filter: { Tags: 'tipeline-test' }
+        sorts: created_time desc
+        maxResults: 10
+      destination: rows
+
+    - group: notion
+      name: updatePage
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        page: '{{ row.url }}'
+        title: Tipeline test row (updated)
+        properties: { Tags: ['tipeline-test', 'updated'] }
+      destination: updated
+
+    - group: notion
+      name: appendContent
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        page: '{{ row.id }}'
+        content: "## Result\n\nAppended by the demo. Ñandú ✓"
+
+    - group: notion
+      name: getPageContent
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        page: '{{ row.id }}'
+      destination: doc
+
+    - group: notion
+      name: createPage
+      label: Add a sub-page
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        parent: '{{ _env.NOTION_PAGE }}'
+        title: Tipeline test sub-page
+        content: Just a test.
+      destination: subpage
+
+    - group: notion
+      name: archivePage
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        page: '{{ row.id }}'
+    - group: notion
+      name: archivePage
+      params:
+        token: '{{ _env.NOTION_TOKEN }}'
+        page: '{{ subpage.id }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          The integration sees {{ found | size }} items. Created "{{ row.title }}", found
+          {{ rows | size }} tipeline-test rows, renamed it to "{{ updated.title }}" with tags
+          {{ updated.properties.Tags | join: ', ' }}. Its content now has
+          {{ doc.content | size }} characters. Created "{{ subpage.title }}". Both pages are
+          in the trash.

@@ -1,0 +1,142 @@
+version: 1.0.0
+name: 'Outlook: Unread emails from the last few days'
+description: |
+  Unread emails in your Outlook inbox from the last few days, optionally only from one
+  sender. Returns the sender, subject, date and a short preview of each, how many there
+  are, and a summary.
+
+  Needs the Outlook plugin (group outlook) from the hub, a Microsoft app registration in
+  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/Tipeline/.env), and optionally a global
+  variable "outlookToken" (type OAuth Token) so you only sign in once. Works with
+  outlook.com and Microsoft 365 accounts.
+author: Tipeline
+tags: [outlook, email, inbox, unread, mail, messages, microsoft, office-365, hotmail]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: number
+      name: days
+      label: Days
+      description: How many days back to look, e.g. 3. Empty = 3.
+      value: 3
+      visibility: public
+    - type: string
+      name: sender
+      label: From
+      description: Only emails from this address, e.g. ana@example.com. Empty = everyone.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many unread emails there are and who the main senders are.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Unread emails
+      description: Number of unread emails found, at most 50.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: emails
+      label: Emails
+      description: Each unread email, newest first, with from, subject, date and snippet (a preview).
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: string, name: since, value: '', visibility: private }
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Microsoft
+      params:
+        type: oauth2
+        clientId: '{{ _env.MICROSOFT_CLIENT_ID }}'
+        clientSecret: '{{ _env.MICROSOFT_CLIENT_SECRET }}'
+        scopes: [Mail.ReadWrite, Mail.Send, User.Read, offline_access]
+        authEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+        tokenEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+        token: '{= _global.outlookToken =}'
+      destination: microsoftToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.outlookToken
+        value: '{= microsoftToken =}'
+
+    - group: script
+      name: runScript
+      label: Work out the start date
+      params:
+        code: |
+          const n = Math.max(1, Math.round(Number(days) || 3));
+          return new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
+        context:
+          days: '{= days =}'
+      destination: since
+
+    - group: outlook
+      name: searchMessages
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        folder: inbox
+        unreadOnly: true
+        from: '{{ sender }}'
+        after: '{{ since }}'
+        maxResults: 50
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const emails = found.map((e) => ({ from: e.from, subject: e.subject, date: e.date, snippet: e.snippet }));
+          const name = (from) => (/^"?([^"<]+?)"?\s*</.exec(from)?.[1] ?? from).trim();
+          const bySender = {};
+          for (const e of emails) bySender[name(e.from)] = (bySender[name(e.from)] ?? 0) + 1;
+          const top = Object.entries(bySender).sort((a, b) => b[1] - a[1]).slice(0, 3)
+            .map(([who, n]) => (n > 1 ? `${who} (${n})` : who));
+          const period = `the last ${Math.max(1, Math.round(Number(days) || 3))} days`;
+          const summary = emails.length === 0
+            ? `No unread emails in ${period}.`
+            : `${emails.length} unread email${emails.length === 1 ? '' : 's'} in ${period}` +
+              `${emails.length === 50 ? ' (showing the newest 50)' : ''}, mostly from ${top.join(', ')}.`;
+          return { emails, count: emails.length, summary };
+        context:
+          found: '{= found =}'
+          days: '{= days =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: emails
+        value: '{= result.emails =}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

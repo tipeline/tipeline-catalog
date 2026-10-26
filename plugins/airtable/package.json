@@ -1,0 +1,9 @@
+{
+  "name": "tipeline-plugin-airtable",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Airtable records, bases and tables (Web API v0) for Tipeline.",
+  "main": "index.mjs",
+  "dependencies": {}
+}

@@ -1,0 +1,218 @@
+version: 1.0.0
+name: 'Test: GitHub plugin'
+description: >
+  Runs every github action against a test repository: opens a "Tipeline test" issue,
+  reads, searches, labels and comments on it, then closes it as not planned; lists pull
+  requests; creates, updates, reads and deletes a file; creates and deletes a draft
+  release; adds a small Actions workflow, runs it, lists its runs and deletes the
+  workflow file. Leaves behind the closed issue (GitHub's REST API can't delete issues),
+  the commits, and the workflow's run in the Actions tab.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the GitHub plugin on.
+    2. Create a test repository (it can be private) with at least one commit, e.g. a
+       README.
+    3. Create a fine-grained token at https://github.com/settings/personal-access-tokens
+       for that repository only, with repository permissions Issues, Contents, Actions
+       and Workflows set to Read and write, and Pull requests set to Read.
+    4. In ~/Tipeline/.env set GITHUB_TOKEN=github_pat_… and GITHUB_REPO=<owner>/<name>.
+author: Tipeline
+tags: [test, github]
+
+pipeline:
+  variables:
+    - { type: object, name: issue, value: {} }
+    - { type: object, name: fetched, value: {} }
+    - { type: array, name: found, value: [] }
+    - { type: object, name: comment, value: {} }
+    - { type: object, name: closed, value: {} }
+    - { type: array, name: pulls, value: [] }
+    - { type: object, name: created, value: {} }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: file, value: {} }
+    - { type: object, name: release, value: {} }
+    - { type: object, name: run, value: {} }
+    - { type: array, name: runs, value: [] }
+
+  actions:
+    - group: github
+      name: createIssue
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        title: Tipeline test issue
+        body: Opened by the Tipeline GitHub plugin demo. Safe to delete.
+        labels: tipeline-test
+      destination: issue
+
+    - group: github
+      name: getIssue
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        issue: '{{ issue.url }}'
+      destination: fetched
+
+    # New issues take a few seconds to show up in search, so this may not find
+    # the one just opened.
+    - group: github
+      name: searchIssues
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        query: 'Tipeline test'
+        maxResults: 10
+      destination: found
+
+    - group: github
+      name: addComment
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        issue: '{{ issue.url }}'
+        body: A **Tipeline test** comment.
+      destination: comment
+
+    - group: github
+      name: updateIssue
+      label: Close the issue
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        issue: '{{ issue.number }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        title: Tipeline test issue (done)
+        state: not_planned
+        addLabels: done
+      destination: closed
+
+    - group: github
+      name: listPullRequests
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        state: all
+        maxResults: 5
+      destination: pulls
+
+    - group: github
+      name: createOrUpdateFile
+      label: Create a file
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: tipeline-test/hello.md
+        content: '# Tipeline test'
+        message: Tipeline test – create a file
+      destination: created
+
+    - group: github
+      name: createOrUpdateFile
+      label: Update the file
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: tipeline-test/hello.md
+        content: "# Tipeline test\n\nUpdated. Ñandú ✓\n"
+        message: Tipeline test – update the file
+      destination: updated
+
+    - group: github
+      name: getFile
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: tipeline-test/hello.md
+      destination: file
+
+    - group: github
+      name: deleteFile
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: tipeline-test/hello.md
+        message: Tipeline test – delete the file
+
+    - group: github
+      name: createRelease
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        tag: tipeline-test
+        name: Tipeline test release
+        body: Draft made by the demo.
+        draft: true
+      destination: release
+
+    - group: github
+      name: deleteRelease
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        release: '{{ release.id }}'
+        deleteTag: true
+
+    - group: github
+      name: createOrUpdateFile
+      label: Add a test Actions workflow
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: .github/workflows/tipeline-test.yml
+        message: Tipeline test – add a workflow
+        content: |
+          name: Tipeline test
+          on:
+            workflow_dispatch:
+              inputs:
+                greeting: { description: 'Text to print', default: 'hello' }
+          jobs:
+            hello:
+              runs-on: ubuntu-latest
+              steps:
+                - run: echo "{% raw %}${{ inputs.greeting }}{% endraw %}"
+
+    # GitHub needs a moment to register a new workflow before it can be run.
+    - group: flow
+      name: wait
+      params:
+        timeout: 10000
+
+    - group: github
+      name: triggerWorkflow
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        workflow: tipeline-test.yml
+        inputs: { greeting: 'Hello from Tipeline' }
+      destination: run
+
+    - group: flow
+      name: wait
+      params:
+        timeout: 5000
+
+    - group: github
+      name: listWorkflowRuns
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        workflow: tipeline-test.yml
+        maxResults: 3
+      destination: runs
+
+    - group: github
+      name: deleteFile
+      label: Remove the test workflow
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: .github/workflows/tipeline-test.yml
+        message: Tipeline test – remove the workflow
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Issue #{{ issue.number }} opened, commented, and closed ({{ closed.stateReason }});
+          search found {{ found | size }}. {{ pulls | size }} pull requests. File
+          {{ created.path }} created, updated, read ("{{ file.content | strip_newlines | truncate: 40 }}")
+          and deleted. Draft release {{ release.tag }} created and deleted. Workflow run
+          started ({{ run.url }}); latest run status: {{ runs.first.status }}.

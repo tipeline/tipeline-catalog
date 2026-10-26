@@ -1,0 +1,120 @@
+version: 1.0.0
+name: 'Test: Jira plugin'
+description: >
+  Runs every jira action in a test project: creates a "Tipeline test" task with a
+  Markdown description, reads it, updates it, comments, assigns it to you, moves it to
+  Done, finds it with JQL, and deletes it. Leaves nothing behind. No one else is notified.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Jira plugin on.
+    2. Have a Jira Cloud site (the free plan works) with a test project whose workflow
+       has a "Done" status (a new Kanban or Scrum project does). You need permission to
+       delete issues there; site admins have it.
+    3. Create an API token at https://id.atlassian.com/manage-profile/security/api-tokens.
+    4. In ~/Tipeline/.env set JIRA_SITE_URL=https://<your-site>.atlassian.net,
+       JIRA_EMAIL=<your Atlassian email>, JIRA_API_TOKEN=<the token> and
+       JIRA_PROJECT=<the project key, e.g. TEST>.
+author: Tipeline
+tags: [test, jira]
+
+pipeline:
+  variables:
+    - { type: string, name: jiraAuth, value: '', visibility: private }
+    - { type: object, name: issue, value: {} }
+    - { type: object, name: fetched, value: {} }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: comment, value: {} }
+    - { type: object, name: assigned, value: {} }
+    - { type: object, name: done, value: {} }
+    - { type: array, name: found, value: [] }
+
+  actions:
+    - group: api
+      name: basicAuth
+      label: Build the Jira sign-in
+      params:
+        username: '{{ _env.JIRA_EMAIL }}'
+        password: '{{ _env.JIRA_API_TOKEN }}'
+      destination: jiraAuth
+
+    - group: jira
+      name: createIssue
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        project: '{{ _env.JIRA_PROJECT }}'
+        issueType: Task
+        summary: Tipeline test issue
+        description: "## What\n\nMade by the **Tipeline** demo. See [Tipeline](https://tipeline.com).\n\n- one\n- two"
+        labels: tipeline-test
+      destination: issue
+
+    - group: jira
+      name: getIssue
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        issue: '{{ issue.key }}'
+      destination: fetched
+
+    - group: jira
+      name: updateIssue
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        issue: '{{ issue.key }}'
+        summary: Tipeline test issue (updated)
+        addLabels: updated
+      destination: updated
+
+    - group: jira
+      name: addComment
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        issue: '{{ issue.url }}'
+        body: 'A _Tipeline test_ comment with `code`.'
+      destination: comment
+
+    - group: jira
+      name: assignIssue
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        issue: '{{ issue.key }}'
+        assignee: '{{ _env.JIRA_EMAIL }}'
+      destination: assigned
+
+    - group: jira
+      name: transitionIssue
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        issue: '{{ issue.key }}'
+        status: Done
+      destination: done
+
+    - group: jira
+      name: searchIssues
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        jql: 'project = {{ _env.JIRA_PROJECT }} AND labels = tipeline-test ORDER BY created DESC'
+        maxResults: 10
+      destination: found
+
+    - group: jira
+      name: deleteIssue
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        issue: '{{ issue.key }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Created {{ issue.key }} ({{ issue.url }}) with description "{{ fetched.description | truncate: 40 }}",
+          renamed it to "{{ updated.summary }}" with labels {{ updated.labels | join: ', ' }},
+          commented, assigned it to {{ assigned.assignee }}, moved it to {{ done.status }},
+          found {{ found | size }} test issues with JQL, and deleted it.

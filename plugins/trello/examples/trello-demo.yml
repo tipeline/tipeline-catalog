@@ -1,0 +1,136 @@
+version: 1.0.0
+name: 'Test: Trello plugin'
+description: >
+  Runs every trello action on a test board: lists your boards, the board's lists and
+  cards, creates a "Tipeline test" card in the first list, updates it, comments on it,
+  adds a checklist, moves it to the second list, reads it back, archives it and then
+  deletes it for good. Leaves nothing behind.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Trello plugin on.
+    2. Make a test board with at least two lists (a new board has To Do, Doing, Done).
+    3. Create a Power-Up at https://trello.com/power-ups/admin, open API key, copy the
+       key, then click the Token link next to it and allow access to copy the token.
+    4. In ~/Tipeline/.env set TRELLO_API_KEY, TRELLO_TOKEN and TRELLO_BOARD=<the board's link>.
+author: Tipeline
+tags: [test, trello]
+
+pipeline:
+  variables:
+    - { type: array, name: boards, value: [] }
+    - { type: array, name: lists, value: [] }
+    - { type: array, name: cards, value: [] }
+    - { type: object, name: card, value: {} }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: comment, value: {} }
+    - { type: object, name: checklist, value: {} }
+    - { type: object, name: moved, value: {} }
+    - { type: object, name: details, value: {} }
+
+  actions:
+    - group: trello
+      name: listBoards
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+      destination: boards
+
+    - group: trello
+      name: listLists
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        board: '{{ _env.TRELLO_BOARD }}'
+      destination: lists
+
+    - group: trello
+      name: listCards
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        board: '{{ _env.TRELLO_BOARD }}'
+      destination: cards
+
+    - group: trello
+      name: createCard
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        list: '{{ lists.first.id }}'
+        name: Tipeline test card
+        description: Made by the **Tipeline** demo.
+        link: https://tipeline.com
+      destination: card
+
+    - group: trello
+      name: updateCard
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        card: '{{ card.url }}'
+        name: Tipeline test card (updated)
+        due: '2030-01-01T09:00:00Z'
+        dueComplete: 'yes'
+      destination: updated
+
+    - group: trello
+      name: addComment
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        card: '{{ card.id }}'
+        text: Tipeline test comment
+      destination: comment
+
+    - group: trello
+      name: addChecklist
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        card: '{{ card.id }}'
+        name: Tipeline test checklist
+        items: "Write the demo\n[x] Run it"
+      destination: checklist
+
+    - group: trello
+      name: moveCard
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        card: '{{ card.id }}'
+        list: '{{ lists[1].name }}'
+      destination: moved
+
+    - group: trello
+      name: getCard
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        card: '{{ card.id }}'
+      destination: details
+
+    - group: trello
+      name: deleteCard
+      label: Archive the card
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        card: '{{ card.id }}'
+    - group: trello
+      name: deleteCard
+      label: Delete the card for good
+      params:
+        apiKey: '{{ _env.TRELLO_API_KEY }}'
+        token: '{{ _env.TRELLO_TOKEN }}'
+        card: '{{ card.id }}'
+        permanent: true
+
+    - group: system
+      name: message
+      params:
+        text: >
+          You have {{ boards | size }} boards; this one has {{ lists | size }} lists and
+          {{ cards | size }} cards. Created "{{ card.name }}", renamed it to
+          "{{ updated.name }}", commented, added a checklist with
+          {{ checklist.items | size }} items, moved it to {{ lists[1].name }}, read it back
+          ({{ details.checklists | size }} checklist), archived and deleted it.

@@ -1,0 +1,2 @@
+Sample document from the Tipeline plugin tests.
+Ñandú ✓

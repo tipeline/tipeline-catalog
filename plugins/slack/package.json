@@ -1,0 +1,9 @@
+{
+  "name": "tipeline-plugin-slack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Slack messages, files, reactions, channels and users (Web API) for Tipeline.",
+  "main": "index.mjs",
+  "dependencies": {}
+}

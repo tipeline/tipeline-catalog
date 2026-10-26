@@ -1,0 +1,108 @@
+version: 1.0.0
+name: 'Test: Discord plugin'
+description: >
+  Runs every discord action: posts a "Tipeline test" message with an embed through the
+  webhook and deletes it; then, as the bot, lists the server's channels, sends a message
+  with a file, reacts to it, starts a thread on it, reads the channel's recent messages
+  and deletes its message. Leaves the "Tipeline test thread" behind (it archives itself
+  after an hour; delete it by hand if you like).
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Discord plugin on.
+    2. Webhook: in a test channel, Edit Channel → Integrations → Webhooks → New Webhook →
+       Copy Webhook URL. Put it in ~/Tipeline/.env as DISCORD_WEBHOOK_URL.
+    3. Bot: at https://discord.com/developers/applications create an application, open
+       Bot, Reset Token, and put it in ~/Tipeline/.env as DISCORD_BOT_TOKEN. Turn on
+       Message Content Intent on the same page.
+    4. Invite the bot: OAuth2 → URL Generator, scope "bot", permissions View Channels,
+       Send Messages, Read Message History, Add Reactions, Attach Files, Create Public
+       Threads, Send Messages in Threads, Manage Messages. Open the URL and pick your server.
+    5. Turn on Developer Mode (User Settings → Advanced), then Copy Server ID and the test
+       channel's Copy Channel ID into ~/Tipeline/.env as DISCORD_SERVER_ID and
+       DISCORD_CHANNEL_ID.
+author: Tipeline
+tags: [test, discord]
+
+pipeline:
+  variables:
+    - { type: object, name: posted, value: {} }
+    - { type: array, name: channels, value: [] }
+    - { type: object, name: sent, value: {} }
+    - { type: object, name: thread, value: {} }
+    - { type: array, name: messages, value: [] }
+
+  actions:
+    - group: discord
+      name: sendWebhookMessage
+      params:
+        webhookUrl: '{{ _env.DISCORD_WEBHOOK_URL }}'
+        content: Tipeline test webhook message
+        username: Tipeline test
+        embeds:
+          - { title: 'Tipeline test embed', description: 'Posted by the demo', url: 'https://tipeline.com', color: 3066993 }
+      destination: posted
+
+    - group: discord
+      name: deleteWebhookMessage
+      params:
+        webhookUrl: '{{ _env.DISCORD_WEBHOOK_URL }}'
+        messageId: '{{ posted.id }}'
+
+    - group: discord
+      name: listChannels
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        serverId: '{{ _env.DISCORD_SERVER_ID }}'
+      destination: channels
+
+    - group: discord
+      name: sendMessage
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        channelId: '{{ _env.DISCORD_CHANNEL_ID }}'
+        content: Tipeline test message with a file
+        files: sample.txt
+      destination: sent
+
+    - group: discord
+      name: addReaction
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.id }}'
+        channelId: '{{ sent.channelId }}'
+        emoji: '✅'
+
+    - group: discord
+      name: createThread
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.id }}'
+        channelId: '{{ sent.channelId }}'
+        name: Tipeline test thread
+        content: First message in the thread.
+        autoArchiveMinutes: '60'
+      destination: thread
+
+    - group: discord
+      name: getMessages
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        channelId: '{{ _env.DISCORD_CHANNEL_ID }}'
+        maxResults: 5
+      destination: messages
+
+    - group: discord
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.id }}'
+        channelId: '{{ sent.channelId }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Webhook posted and deleted message {{ posted.id }}. The server has
+          {{ channels | size }} channels. The bot sent message {{ sent.id }} with
+          {{ sent.attachments | size }} file, reacted, started thread {{ thread.link }} and
+          deleted the message. Latest message: "{{ messages.first.content }}".

@@ -1,0 +1,121 @@
+version: 1.0.0
+name: 'Test: Airtable plugin'
+description: >
+  Runs every airtable action against a test table: lists your bases and the table's
+  fields, creates three "Tipeline test" records, finds them with a formula, reads one,
+  updates one by _id, upserts by Name (updating one and creating one), then deletes
+  every record it made. Leaves nothing behind.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Airtable plugin on.
+    2. Create a base with a table that has a "Name" (primary) and a "Notes" text field;
+       a new base's default table has both.
+    3. At https://airtable.com/create/tokens create a token with data.records:read,
+       data.records:write and schema.bases:read, with access to that base.
+    4. In ~/Tipeline/.env set AIRTABLE_TOKEN=pat… and AIRTABLE_BASE=<a link to the table,
+       copied from the address bar while it's open>.
+author: Tipeline
+tags: [test, airtable]
+
+pipeline:
+  variables:
+    - { type: array, name: bases, value: [] }
+    - { type: array, name: tables, value: [] }
+    - { type: array, name: created, value: [] }
+    - { type: array, name: found, value: [] }
+    - { type: object, name: record, value: {} }
+    - { type: array, name: updated, value: [] }
+    - { type: array, name: upserted, value: [] }
+    - { type: array, name: leftovers, value: [] }
+    - { type: object, name: deleted, value: {} }
+
+  actions:
+    - group: airtable
+      name: listBases
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+      destination: bases
+
+    - group: airtable
+      name: getBaseSchema
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+      destination: tables
+
+    - group: airtable
+      name: createRecords
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+        records:
+          - { Name: 'Tipeline test A', Notes: 'first' }
+          - { Name: 'Tipeline test B', Notes: 'second' }
+          - { Name: 'Tipeline test C', Notes: 'third' }
+      destination: created
+
+    - group: airtable
+      name: listRecords
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+        formula: "FIND('Tipeline test', {Name})"
+        sort: Name desc
+        fields: Name, Notes
+      destination: found
+
+    - group: airtable
+      name: getRecord
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+        recordId: '{{ created.first._id }}'
+      destination: record
+
+    - group: airtable
+      name: updateRecords
+      label: Update by _id
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+        records: { _id: '{{ created.first._id }}', Notes: 'updated by _id' }
+      destination: updated
+
+    - group: airtable
+      name: updateRecords
+      label: Upsert by Name
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+        matchOn: Name
+        records:
+          - { Name: 'Tipeline test B', Notes: 'updated by upsert' }
+          - { Name: 'Tipeline test D', Notes: 'created by upsert' }
+      destination: upserted
+
+    - group: airtable
+      name: listRecords
+      label: Find every test record
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+        formula: "FIND('Tipeline test', {Name})"
+      destination: leftovers
+
+    - group: airtable
+      name: deleteRecords
+      params:
+        token: '{{ _env.AIRTABLE_TOKEN }}'
+        base: '{{ _env.AIRTABLE_BASE }}'
+        recordIds: '{= leftovers =}'
+      destination: deleted
+
+    - group: system
+      name: message
+      params:
+        text: >
+          The token reaches {{ bases | size }} bases; this one has {{ tables | size }} tables.
+          Created {{ created | size }} records, found {{ found | size }}, read
+          "{{ record.Name }}", updated it ("{{ updated.first.Notes }}"), upserted
+          {{ upserted | size }} ({{ upserted | where: '_created', true | size }} new), and
+          deleted {{ deleted.deleted }}.

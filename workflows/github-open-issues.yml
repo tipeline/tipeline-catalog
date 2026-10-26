@@ -1,0 +1,133 @@
+version: 1.0.0
+name: 'GitHub: Open issues in a repository'
+description: |
+  Open issues in a GitHub repository, optionally only those with a label or assigned to
+  someone. Returns each issue's number, title, labels, assignees, age and link, how many
+  there are, and a summary.
+
+  Needs the GitHub plugin (group github) from the hub and a personal access token with
+  Issues (read) access in GITHUB_TOKEN (~/Tipeline/.env). Pull requests are left out.
+author: Tipeline
+tags: [github, issues, bugs, tickets, backlog, repository, repo, open, tasks]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: repo
+      label: Repository
+      description: '"owner/name" or the repository''s link, e.g. tipeline/tipeline.'
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: label
+      label: Label
+      description: Only issues with this label, e.g. bug. Empty = any.
+      value: ''
+      visibility: public
+    - type: string
+      name: assignee
+      label: Assigned to
+      description: Only issues assigned to this GitHub username. Empty = anyone.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many open issues there are, the oldest one and the most common labels.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Open issues
+      description: Number of open issues found, at most 100.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: issues
+      label: Issues
+      description: Each issue, newest first, with number, title, labels, assignees, ageDays and url.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: string, name: query, value: '', visibility: private }
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Build the search
+      params:
+        code: |
+          const quote = (v) => (/\s/.test(v) ? `"${v}"` : v);
+          return [label ? `label:${quote(label.trim())}` : '', assignee ? `assignee:${assignee.trim().replace(/^@/, '')}` : '']
+            .filter(Boolean).join(' ');
+        context:
+          label: '{{ label }}'
+          assignee: '{{ assignee }}'
+      destination: query
+
+    - group: github
+      name: searchIssues
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ repo }}'
+        query: '{{ query }}'
+        type: issue
+        state: open
+        sort: created
+        order: desc
+        maxResults: 100
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const day = 24 * 60 * 60 * 1000;
+          const issues = found.map((i) => ({
+            number: i.number,
+            title: i.title,
+            labels: i.labels,
+            assignees: i.assignees,
+            ageDays: Math.floor((Date.now() - new Date(i.createdAt)) / day),
+            url: i.url,
+          }));
+          const counts = {};
+          for (const i of issues) for (const l of i.labels) counts[l] = (counts[l] ?? 0) + 1;
+          const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([l, n]) => `${l} (${n})`);
+          const oldest = issues.reduce((a, b) => (b.ageDays > (a?.ageDays ?? -1) ? b : a), null);
+          const summary = issues.length === 0
+            ? 'No open issues match.'
+            : `${issues.length}${issues.length === 100 ? '+' : ''} open issue${issues.length === 1 ? '' : 's'}; ` +
+              `the oldest is #${oldest.number} "${oldest.title}" (${oldest.ageDays} days).` +
+              (top.length ? ` Most common labels: ${top.join(', ')}.` : '');
+          return { issues, count: issues.length, summary };
+        context:
+          found: '{= found =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: issues
+        value: '{= result.issues =}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

@@ -1,0 +1,133 @@
+version: 1.0.0
+name: 'Jira: Issues matching a JQL search'
+description: |
+  Jira issues matching a JQL search, or the unresolved issues of a project when no JQL is
+  given. Returns each issue's key, summary, status, assignee, priority and link, counts by
+  status, how many there are, and a summary.
+
+  Needs the Jira plugin (group jira) from the hub, and JIRA_SITE_URL, JIRA_EMAIL and
+  JIRA_API_TOKEN in ~/Tipeline/.env (an API token from
+  id.atlassian.com/manage-profile/security/api-tokens).
+author: Tipeline
+tags: [jira, issues, tickets, bugs, backlog, sprint, jql, atlassian, tasks]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: project
+      label: Project
+      description: A project key, e.g. WEB. Used when JQL is empty.
+      value: ''
+      visibility: public
+    - type: string
+      name: jql
+      label: JQL
+      description: A Jira search, e.g. assignee = currentUser() AND resolution = Unresolved. Overrides Project.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many issues matched and how they split by status.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Issues
+      description: Number of issues found, at most 200.
+      value: 0
+      visibility: public
+      output: true
+    - type: object
+      name: byStatus
+      label: By status
+      description: 'Number of issues in each status, e.g. { "To Do": 4, "In Progress": 2 }.'
+      value: {}
+      visibility: public
+      output: true
+    - type: array
+      name: issues
+      label: Issues
+      description: Each issue with key, summary, status, assignee, priority, updated and url.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: string, name: jiraAuth, value: '', visibility: private }
+    - { type: string, name: search, value: '', visibility: private }
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Build the search
+      params:
+        code: |
+          if (jql.trim()) return jql.trim();
+          if (!project.trim()) throw new Error('Pass a project key or a JQL search.');
+          return `project = "${project.trim()}" AND resolution = Unresolved ORDER BY priority DESC, updated DESC`;
+        context:
+          jql: '{{ jql }}'
+          project: '{{ project }}'
+      destination: search
+
+    - group: api
+      name: basicAuth
+      label: Build the Jira sign-in
+      params:
+        username: '{{ _env.JIRA_EMAIL }}'
+        password: '{{ _env.JIRA_API_TOKEN }}'
+      destination: jiraAuth
+
+    - group: jira
+      name: searchIssues
+      params:
+        siteUrl: '{{ _env.JIRA_SITE_URL }}'
+        auth: '{{ jiraAuth }}'
+        jql: '{{ search }}'
+        maxResults: 200
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const issues = found.map(({ key, summary, status, assignee, priority, updated, url }) => ({ key, summary, status, assignee, priority, updated, url }));
+          const byStatus = {};
+          for (const i of issues) byStatus[i.status] = (byStatus[i.status] ?? 0) + 1;
+          const split = Object.entries(byStatus).sort((a, b) => b[1] - a[1]).map(([s, n]) => `${n} ${s}`).join(', ');
+          const summary = issues.length === 0
+            ? 'No issues match.'
+            : `${issues.length}${issues.length === 200 ? '+' : ''} issue${issues.length === 1 ? '' : 's'}: ${split}.`;
+          return { issues, byStatus, count: issues.length, summary };
+        context:
+          found: '{= found =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: issues
+        value: '{= result.issues =}'
+    - group: variable
+      name: set
+      params:
+        name: byStatus
+        value: '{= result.byStatus =}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

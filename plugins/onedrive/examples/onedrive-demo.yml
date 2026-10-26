@@ -1,0 +1,155 @@
+version: 1.0.0
+name: 'Test: OneDrive plugin'
+description: >
+  Runs every onedrive action: creates a "Tipeline test …" folder, uploads a file into it,
+  lists, reads, renames, copies and downloads it, makes a view link, moves the copy into
+  a subfolder, then deletes the test folder. Leaves the folder in the OneDrive recycle
+  bin and the downloaded file in plugins/onedrive/examples/downloads/. The link is
+  never sent to anyone.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the OneDrive plugin on.
+    2. Register an app in https://entra.microsoft.com (see the Outlook demo for the
+       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/Tipeline/.env.
+    3. Optional: create a global variable "oneDriveToken" (type OAuth Token) so the
+       sign-in is reused on the next run.
+author: Tipeline
+tags: [test, microsoft, onedrive, files]
+
+pipeline:
+  variables:
+    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: string, name: stamp, value: '' }
+    - { type: object, name: folder, value: {} }
+    - { type: object, name: subfolder, value: {} }
+    - { type: object, name: uploaded, value: {} }
+    - { type: array, name: files, value: [] }
+    - { type: object, name: info, value: {} }
+    - { type: object, name: renamed, value: {} }
+    - { type: object, name: copy, value: {} }
+    - { type: string, name: savedPath, value: '' }
+    - { type: object, name: shared, value: {} }
+    - { type: object, name: moved, value: {} }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Microsoft
+      params:
+        type: oauth2
+        clientId: '{{ _env.MICROSOFT_CLIENT_ID }}'
+        clientSecret: '{{ _env.MICROSOFT_CLIENT_SECRET }}'
+        scopes: [Files.ReadWrite, User.Read, offline_access]
+        authEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+        tokenEndpoint: 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+        token: '{= _global.oneDriveToken =}'
+      destination: microsoftToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.oneDriveToken
+        value: '{= microsoftToken =}'
+
+    - group: script
+      name: runScript
+      label: Name this test run
+      params:
+        code: return new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '-');
+      destination: stamp
+
+    - group: onedrive
+      name: createFolder
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        name: 'Tipeline test {{ stamp }}'
+      destination: folder
+
+    - group: onedrive
+      name: createFolder
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        name: Copies
+        parent: '{{ folder.id }}'
+      destination: subfolder
+
+    - group: onedrive
+      name: uploadFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        path: sample.txt
+        folder: '{{ folder.id }}'
+      destination: uploaded
+
+    - group: onedrive
+      name: listFiles
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        folder: '{{ folder.id }}'
+      destination: files
+
+    - group: onedrive
+      name: getFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        item: '{{ uploaded.id }}'
+      destination: info
+
+    - group: onedrive
+      name: renameFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        item: '{{ uploaded.id }}'
+        name: tipeline-test.txt
+      destination: renamed
+
+    - group: onedrive
+      name: copyFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        item: '{{ uploaded.id }}'
+        name: tipeline-test copy.txt
+      destination: copy
+
+    - group: onedrive
+      name: downloadFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        item: '{{ renamed.id }}'
+        path: downloads
+      destination: savedPath
+
+    - group: onedrive
+      name: shareFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        item: '{{ renamed.id }}'
+        access: view
+      destination: shared
+
+    - group: onedrive
+      name: moveFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        item: '{{ copy.id }}'
+        folder: '{{ subfolder.id }}'
+      destination: moved
+
+    - group: onedrive
+      name: deleteFile
+      params:
+        accessToken: '{{ microsoftToken.access_token }}'
+        item: '{{ folder.id }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Created "{{ folder.name }}", uploaded {{ uploaded.name }} ({{ info.size }} bytes),
+          listed {{ files | size }} items, renamed it to {{ renamed.name }}, copied it,
+          downloaded it to {{ savedPath }}, shared it ({{ shared.link }}), moved the copy to
+          {{ moved.path }}, and put the folder in the recycle bin.
