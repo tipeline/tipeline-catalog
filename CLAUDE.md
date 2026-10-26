@@ -1,0 +1,377 @@
+# CLAUDE.md
+
+Context for Claude Code sessions in this repo. Read README.md too: it has the commands,
+install/test steps and conventions in full. This file adds what a session needs to work
+here without the history.
+
+## What this repo is
+
+The private source of everything published to the **Tipeline hub**: plugins, workflows and
+apps. The owner (the user) builds and tests items here, then publishes them; people install
+them from the hub, which carries each item's readable source, so no public repo is needed.
+The goal is a large catalog of integration plugins in the style of n8n's integrations
+(Google first, then Slack, Notion, Airtable, GitHub, HubSpot, etc.), plus workflows and
+apps that use them.
+
+Related folders on this machine (all under `/Users/josedaniel/Bananacore/Projects/Tipeline/`):
+
+| Folder | What it is |
+|---|---|
+| `tipeline/` | The product monorepo: Core engine, CLI, Desktop (Electron + Vue), Server, docs, shared packages. Has its own CLAUDE.md. Plugin loading, hub installs and validation live there. |
+| `tipeline-hub/` | A **separate** project: the Drupal site for hub.tipeline.com. Not this repo, hence the name `tipeline-catalog`. |
+| `tipeline-catalog/` | This repo. |
+
+User-side folders: `~/Tipeline/plugins/` (where Core loads plugins), `~/Tipeline/hub/` (the
+local_folder hub "Jose's Hub", id `c2Rpuw4gyICRTL5J57_Lw`), `~/Tipeline/.env` (env vars read
+as `{{ _env.NAME }}`), `~/Tipeline/.database/tipeline.db` (SQLite, the user's real data).
+
+## Working with the user
+
+- **Never commit unless asked.** Making a branch and implementing is not a commit. Show the
+  work first.
+- **Confirm before destructive or outward-facing steps.** Deleting files, overwriting
+  things in `~/Tipeline/`, editing the database, or pushing. Back up first (`sqlite3 …
+  ".backup …"`, copy the folder) and say where the backup is.
+- **Prefers full consistency over cosmetic fixes.** When a naming or convention mismatch
+  shows up, fix it everywhere it matters, not only where it's visible.
+- **Explain dev tooling plainly before building it**, especially anything billed or
+  long-running (evals, paid API scripts), and get a separate yes.
+- **Wants things they can test.** Prioritize integrations they have accounts for; say
+  plainly what was only unit-tested and what ran against the real service.
+- Hub content goes **in this repo**, not in `tipeline/examples/`. Every new plugin gets
+  published to the local hub (`npm run publish:local`), not just synced.
+- The UI says "workflow"; Core code and some CLI/YAML names still say "task" (hub item type
+  `task`, folder `tasks/`). The assistant is "Assistant" in the UI, "agent" in code.
+
+## How Tipeline runs a plugin (facts from the tipeline repo)
+
+- `apps/core/src/plugin/PluginLoader.ts` scans `~/Tipeline/plugins/*/` for `index.mjs` or
+  `index.js` and imports the default export. It must have `group` (string) and `actions`
+  (object of async functions `(params, task) => result`).
+- Optional export keys: `name`, `description`, `author`, `version`, `image` (URL or path in
+  the folder), `params` (per action: `PluginParamDef[]`), `docs` (per action:
+  `{ description, example }`), `returns` (per action: `any|string|number|boolean|object|array|date`),
+  `rules` (cross-field `{ when: { field, equals }, require: [...] }`), `cacheable` (action names).
+- `PluginParamDef`: `name`, `type` (`string|number|boolean|date|html|variable`), `component`
+  (`textarea|datetime`), `label`, `description`, `default`, `required`, `enum` (strings only,
+  renders a select), `pattern`, `min`, `max`, `precision`. `variable` = any value, usually
+  from `{= name =}`; with `component: textarea` it may arrive as a JSON **string**, so
+  actions parse it (`parseJsonParam` in each plugin).
+- `buildPluginSchema` (in `tipeline/packages/schemas`) turns params into the Zod schema Core
+  enforces before every step. Typed fields (number, boolean, enum) accept the literal or a
+  template that is exactly `{{ a.b.c }}` or `{= a.b =}`: **no brackets, no filters**. Use
+  `.first`, not `[0]`. Strings accept any text.
+- **New plugins are registered turned off.** The user turns them on under **Plugins**.
+  A plugin's on/off state is kept per group + path.
+- A group already used by another folder is skipped ("Group conflict"). Core groups can't
+  be reused.
+- **Symlinked folders are skipped** (`readdirSync` `isDirectory()`), hence `npm run sync` copies.
+- **Code changes need a Core restart.** The loader imports `index.mjs` without
+  cache-busting, so a re-scan or hub update keeps the old module until
+  `tipeline stop && tipeline start`. This is a Core bug, not fixed yet.
+- Hub plugin install (`apps/core/src/hub/HubSyncService.ts`): verifies the item's
+  `checksum` (`sha256:<hex>`), deletes `~/Tipeline/plugins/<identifier>`, unzips there
+  (flat: `index.mjs` at the zip root), runs `npm install` (needs `package.json`), loads it,
+  and links it to the hub. Updates are offered only when the catalog `version` is higher.
+- Hub catalog item fields (`HubCatalogItem`): `type` (`task|app|plugin`), `identifier`,
+  `name`, `description`, `author`, `version`, `updatedAt`, `file`, `checksum`, `image`,
+  `group` (plugins: lets workflows that need a group find the plugin).
+- Hub apps reference workflows as `workflows: { alias: { hub: <workflow identifier> } }`;
+  installing the app installs those workflows from the same hub.
+
+## How workflows behave (gotchas found while building this repo)
+
+- Params are rendered with LiquidJS. `{{ x }}` gives a string, `{= x =}` the raw value.
+  Placeholders meant for a plugin (template documents) must be wrapped in
+  `{% raw %}…{% endraw %}`.
+- `{= _global.missing =}` resolves to an empty string; `api.auth` treats that as "no token"
+  and signs in fresh.
+- Writing to `_global.X` (as a `destination` or with `variable.set`) **fails if the global
+  doesn't exist**; Core never creates it. That's why every workflow here saves the token in
+  a separate `variable.set` step with `onError: continue`.
+- Optional `date` variables leave out `value:`; `value: ''` fails validation. Date inputs
+  hold a date-time; workflows here turn them into days with
+  `new Date(d).toISOString().slice(0, 10)` in a `script.runScript` step, and use local
+  today when empty.
+- `script.runScript` takes `code` (a function body; `return` the result) and `context`
+  (variables passed in by name); its result goes to `destination`.
+- Variable types: `string, number, boolean, object, date, array, image, audio, video,
+  dbConnection, sshConnection, browser, workbook, oauthToken`. Token globals use
+  `oauthToken` ("OAuth Token" in the UI), which can be created with no value.
+- Workflow meta needs `name` and `description`; `version` is semver.
+- Write hub workflows the way `tipeline/apps/docs/assistant/findable-workflows.md` says:
+  `Topic: what it returns` names, first paragraph says what comes back, synonyms in tags,
+  labelled public inputs, `output: true` on `summary` + compact data, private working
+  variables.
+
+## Conventions in this repo
+
+- One plugin per folder `plugins/<id>/`; `<id>` = hub identifier = install folder.
+  Group = id without dashes (`google-sheets` → `googlesheets`).
+- Each plugin: `index.mjs`, `package.json` (versions must match), `test/<id>.test.mjs`
+  (node:test + `scripts/test-helpers.mjs` `mockFetch`), `examples/<id>-demo.yml` (runs every
+  action against a real account and cleans up). `image.png`: the service's official logo,
+  512×512 transparent PNG (JPEG/WebP also work, SVG doesn't), declared as `image: 'image.png'`
+  in the export; `pack` copies it to the hub's `images/plugin-<id>.png`.
+- Plain `fetch`, no SDKs or dependencies unless unavoidable. Never bundle or minify.
+- Same file shape in every plugin: header comment (what, install, auth, usage), small
+  helpers (`requireParam`, `parseJsonParam`, `<service>Fetch` that throws
+  `<API> error: <status> <statusText> - <provider message>`), shared param constants, then
+  the export with `actions`, `params`, `returns`, `docs`.
+- Errors: `<group>.<action>: "<param>" param is required` style, saying what to do.
+- Accept what people paste: Google actions take URLs as well as IDs (`*IdOf` helpers).
+- Plugins never do OAuth. Google actions take `accessToken`; workflows sign in with
+  `api.auth`. Google token globals, one per product, same scope everywhere:
+  `gmailToken` (gmail.modify), `googleSheetsToken` (spreadsheets), `googleDriveToken`
+  (drive), `googleCalendarToken` (calendar), `googleDocsToken` (documents + drive).
+- Hub workflows in `workflows/<id>.yml` (lowercase-dashes; the file name is the identifier),
+  with `workflows/<id>.png` as the hub image (the logo of the plugin it uses).
+  Apps in `apps/<id>.yml`. Demo workflows in `plugins/*/examples/` are never published.
+- Bump versions for every published change; `publish` warns about changes without a bump.
+
+## Creating a plugin
+
+Follow these steps in order; a plugin isn't done until all of them pass.
+
+1. **Check it's worth a plugin.** If Core already does it (`http`/`api.request`, `database`,
+   `ssh`, `email`, `file`, ...), write a workflow instead. Confirm with the user which
+   actions matter and whether they have an account to test with.
+2. **Name it.** Folder `plugins/<id>/`, lowercase with dashes (`google-sheets`). Group =
+   the id without dashes (`googlesheets`); letters and digits only; not a core group
+   (`getAvailableGroups()` in `@tipeline/schemas`) and not used by another plugin here or on
+   the user's machine (`sqlite3 ~/Tipeline/.database/tipeline.db 'select "group", path from plugin'`).
+   If it clashes with something the user already has, ask before renaming anything.
+3. **Write `index.mjs`** in the shape below. Rules:
+   - Every action is `async (params, task) => result`, validates its own required params
+     with `requireParam`, and returns plain JSON (objects/arrays/strings), simplified to
+     what a workflow needs: ids, names, links, dates as ISO strings. No raw API envelopes
+     unless the action is a raw escape hatch.
+   - Every action has an entry in `params`, `returns` and `docs` (description + a YAML
+     `example` that passes the schema; `check` validates it).
+   - Credentials come in as params (`accessToken`, `auth`, `apiKey`). Never do OAuth,
+     never read env vars or files for secrets inside the plugin.
+   - Plain `fetch` only. A dependency needs a real reason; if one is needed, import it
+     lazily inside the action that uses it, so the rest of the plugin still loads without it.
+   - One `<service>Fetch` helper adds auth headers and throws
+     `<API name> API error: <status> <statusText> - <provider's message>`.
+   - Param errors: `<group>.<action>: "<param>" param is required` or a sentence saying
+     what to pass instead.
+   - Accept what people paste: URLs as well as IDs (an `idOf` helper), comma/newline lists
+     as well as arrays (`parseList`), JSON strings as well as objects (`parseJsonParam`).
+   - Booleans can arrive as `'true'`/`'false'` strings: compare with `isTrue`.
+     For three-way choices (auto/yes/no), use a string `enum`, not a boolean, because the
+     builder may send `false` for an untouched switch.
+   - File paths: relative paths resolve against the workflow file (`task.getFilePath()`),
+     never overwrite an existing file unless that's the action's point, and a missing
+     `path` returns a `data:` URI instead of writing.
+   - Destructive actions are explicit: trash by default, permanent delete only behind a
+     `permanent` switch; never email or notify anyone unless a param says so.
+   - Paginate list actions up to a `maxResults` param with a sensible default and cap.
+   - No bundling, no minifying, readable code with comments on the non-obvious parts.
+4. **Write `package.json`:** `name: tipeline-plugin-<id>`, `version` equal to the export's,
+   `"private": true`, `"type": "module"`, `"main": "index.mjs"`, `"dependencies": {}`.
+   Required even with no dependencies: hub installs run `npm install`.
+5. **Write `test/<id>.test.mjs`** with `node:test` and `mockFetch` from
+   `scripts/test-helpers.mjs`. Cover at least: the URL/method/body each important action
+   sends, input handling (URLs, lists, JSON strings), pagination, error messages, and any
+   logic of its own (mapping, dates, MIME building). Use `tempDir()` for file actions.
+6. **Write `examples/<id>-demo.yml`:** runs every action against a real account, names
+   what it creates "Tipeline test …", cleans up after itself, ends with a `system.message`
+   that sums up the results, and says in its description what it leaves behind and how to
+   set up credentials.
+7. **Optionally write hub workflows** in `workflows/` following the findable-workflows
+   rules above, and say in their description which plugin (name + group) they need.
+8. **Verify:** `npm test` and `npm run check -- --cli` pass with 0 errors and 0 warnings.
+9. **Install and publish:** `npm run publish:local`, then `npm run sync -- <id>` or install
+   from the hub. Tell the user to turn it on under Plugins (and restart Core if an older
+   copy was loaded), and give them the demo command:
+   `tipeline workflow run plugins/<id>/examples/<id>-demo.yml -v`.
+10. **Update the docs:** add the plugin to README.md's plugin table (and demo table), and to
+    "Status" here. Add a token/credential row if it introduces one.
+
+Skeleton (copy `plugins/google-sheets/index.mjs` for a complete real example):
+
+```js
+/**
+ * <Service> plugin — <what it does, in one sentence>, via the <API name and version>.
+ *
+ * Install: run `npm run sync` in tipeline-catalog, which copies this folder
+ * to ~/Tipeline/plugins/<id>. No npm dependencies.
+ *
+ * Auth: <what credential each action takes and how a workflow gets it>.
+ *
+ * Usage in a task YAML: see plugins/<id>/examples/<id>-demo.yml
+ */
+
+const API_URL = 'https://api.example.com/v1';
+
+function requireParam(params, name, actionName) {
+  const value = params?.[name];
+  if (value === undefined || value === null || value === '') {
+    throw new Error(`<group>.${actionName}: "${name}" param is required`);
+  }
+  return value;
+}
+
+async function serviceFetch(url, token, init = {}) {
+  const response = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init.headers,
+    },
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body;
+    try {
+      message = JSON.parse(body).error?.message ?? body;
+    } catch {
+      // not JSON — keep the raw body
+    }
+    throw new Error(`<Service> API error: ${response.status} ${response.statusText} - ${message}`);
+  }
+  return response;
+}
+
+const TOKEN_PARAM = { name: 'accessToken', type: 'string', label: 'Access Token', required: true };
+
+export default {
+  group: '<group>',
+  name: '<Service>',
+  description: '<One sentence: what people can do with it.>',
+  author: 'Tipeline',
+  version: '1.0.0',
+
+  actions: {
+    async listThings(params) {
+      const accessToken = requireParam(params, 'accessToken', 'listThings');
+      const response = await serviceFetch(`${API_URL}/things`, accessToken);
+      return ((await response.json()).items ?? []).map(({ id, name, url }) => ({ id, name, url }));
+    },
+  },
+
+  params: {
+    listThings: [TOKEN_PARAM],
+  },
+
+  returns: {
+    listThings: 'array',
+  },
+
+  docs: {
+    listThings: {
+      description: 'Lists the things, with id, name and url.',
+      example:
+        "- group: <group>\n  name: listThings\n  params:\n    accessToken: '{{ token.access_token }}'\n  destination: things",
+    },
+  },
+};
+```
+
+## Integration roadmap
+
+The next plugins, in order: easiest to set up and test first. Each needs the user to create
+the test account and credential before it can be tested; ask which ones they have before
+starting one, and build only what they can test soon. The actions listed are the first set
+to build (based on what n8n offers for each service), not the limit. Check the provider's
+current API docs before writing each plugin: these APIs change (versions, deprecations).
+
+| # | Plugin (`id` / group) | Sign-in (plugin param) | Test account | First actions |
+|---|---|---|---|---|
+| 1 | `telegram` / `telegram` | Bot token from @BotFather (`botToken`) | Any Telegram account, free | sendMessage (Markdown/HTML, buttons), sendPhoto, sendDocument, editMessage, deleteMessage, getUpdates |
+| 2 | `slack` / `slack` | Bot token `xoxb-…` from a Slack app (`botToken`) | Free Slack workspace | sendMessage (text + blocks), replyInThread, updateMessage, listChannels, getChannelHistory, uploadFile, addReaction, findUserByEmail |
+| 3 | `discord` / `discord` | Webhook URL (`webhookUrl`) for posting; bot token (`botToken`) for the rest | Free Discord server | sendWebhookMessage (embeds, files), sendMessage, listChannels, getMessages, addReaction, createThread |
+| 4 | `github` / `github` | Fine-grained personal access token (`token`) | Free GitHub account + a test repo | createIssue, searchIssues, updateIssue, addComment, listPullRequests, getFile, createOrUpdateFile, createRelease, triggerWorkflow, listWorkflowRuns |
+| 5 | `notion` / `notion` | Internal integration token (`token`); pages/databases must be shared with the integration | Free Notion workspace | search, queryDatabase, createPage (with properties), updatePage, getPageContent (as text/Markdown), appendContent, archivePage |
+| 6 | `airtable` / `airtable` | Personal access token (`token`) with data.records:read/write, schema.bases:read | Free Airtable plan | listRecords (formula, view), getRecord, createRecords, updateRecords (with upsert), deleteRecords, listBases, getBaseSchema |
+| 7 | `trello` / `trello` | API key + token (`apiKey`, `token`) | Free Trello account | listBoards, listLists, listCards, createCard, updateCard, moveCard, addComment, addChecklist |
+| 8 | `jira` / `jira` | Site URL + email + API token as Basic auth (`siteUrl`, `auth` from `api.basicAuth`) | Jira Cloud free (up to 10 users) | searchIssues (JQL), getIssue, createIssue, updateIssue, transitionIssue, addComment, assignIssue |
+| 9 | `hubspot` / `hubspot` | Private app access token (`token`), no OAuth needed | Free HubSpot CRM | searchContacts, createOrUpdateContact (by email), getContact, createDeal, updateDealStage, searchCompanies, createNote, associate |
+| 10 | `stripe` / `stripe` | Secret key, test mode `sk_test_…` (`secretKey`) | Free Stripe account, test mode | searchCustomers, createCustomer, createPaymentLink, listPayments, createInvoice (+ finalize/send), listSubscriptions, createRefund |
+| 11 | `twilio` / `twilio` | Account SID + auth token (`accountSid`, `authToken`) | Twilio trial (free credit) | sendSms, sendWhatsApp, listMessages, getMessage, makeCall (spoken text) |
+| 12 | Microsoft 365: `outlook`, `outlook-calendar`, `onedrive`, `excel`, `teams` | OAuth with `api.auth` against login.microsoftonline.com (`accessToken`), like Google | Azure app registration; a personal Outlook account covers mail/calendar/OneDrive/Excel, Teams needs a work or school account | Mirror the Google plugins: mail like `gmail`, calendar like `google-calendar`, files like `google-drive`, workbook rows like `google-sheets`; Teams: sendChannelMessage, sendChatMessage, listChannels |
+
+Gotchas to plan for:
+
+- **Slack:** `files.upload` is retired; upload with `files.getUploadURLExternal` +
+  `files.completeUploadExternal`. The bot must be invited to a channel to post there.
+- **Telegram:** `getUpdates` doesn't work while a webhook is set, and each update is
+  returned until a later call passes `offset`.
+- **GitHub:** send `X-GitHub-Api-Version`; file contents are base64 and updates need the
+  file's current `sha`.
+- **Notion:** send the `Notion-Version` header. Newer API versions split databases into
+  "data sources", so check which version to target. Page content is blocks, not text:
+  convert to and from Markdown in the plugin.
+- **Airtable:** max 10 records per write request and 5 requests per second per base;
+  batch and pace inside the action.
+- **Jira:** descriptions and comments use Atlassian Document Format (JSON). Accept plain
+  text or Markdown and convert.
+- **Stripe:** request bodies are form-encoded (`a[b]=c`), not JSON. Only use test keys in
+  demos.
+- **Twilio:** trial accounts can only text verified numbers; WhatsApp needs the sandbox.
+- **Microsoft Graph:** Excel calls need a workbook session for writes; personal and work
+  accounts expose different features.
+
+Credentials for these: plugins take the secret as a plain param. Workflows read it from
+`~/Tipeline/.env` (`{{ _env.SLACK_BOT_TOKEN }}`, `TELEGRAM_BOT_TOKEN`, `GITHUB_TOKEN`,
+`NOTION_TOKEN`, `AIRTABLE_TOKEN`, `TRELLO_API_KEY` + `TRELLO_TOKEN`, `JIRA_SITE_URL` +
+`JIRA_EMAIL` + `JIRA_API_TOKEN`, `HUBSPOT_TOKEN`, `STRIPE_SECRET_KEY`, `TWILIO_ACCOUNT_SID` +
+`TWILIO_AUTH_TOKEN`). Confirm these names with the user before the first one, then keep them,
+and add them to the README.
+
+Later candidates: Dropbox, Asana, ClickUp, Todoist, monday.com, Mailchimp, Shopify,
+WooCommerce, Zoom, YouTube, WhatsApp Business (Meta Cloud API). Skip what Core already
+covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
+
+## Scripts
+
+| | |
+|---|---|
+| `npm run check [-- --cli]` | Static validation using `../tipeline/packages/schemas/dist` (override with `TIPELINE_REPO`); `--cli` adds `tipeline workflow validate` per YAML. Run before handing work back. |
+| `npm test` | Unit tests. |
+| `npm run sync [-- <id>…]` | Copy plugins into `~/Tipeline/plugins/`. |
+| `npm run pack` | Build `dist/hub/`. |
+| `npm run publish:local` | Pack + merge into `~/Tipeline/hub`. `--dry-run` via `node scripts/publish.mjs --hub <dir> --dry-run`. |
+| `npm run publish:hub [-- <id>…]` | Pack + upload new versions to the Drupal hub as drafts (`TIPELINE_HUB_URL`, `TIPELINE_HUB_KEY`, optional `TIPELINE_HUB_CA` in `.env`). Only after the user has tested locally; it's outward-facing, so confirm first. |
+
+`scripts/lib.mjs` holds the shared paths and loaders; `check.mjs` also validates each
+plugin's docs examples and every plugin step in every YAML against that action's schema.
+
+## Status (2026-10-25)
+
+- Plugins: `drupal` 1.0.6, `gmail`, `google-calendar`, `google-docs`, `google-drive`,
+  `google-sheets` (all 1.0.1, with logos from Wikimedia Commons). Hub workflows: `gmail-unread-emails`, `calendar-events`,
+  `sheets-rows`, `drive-folder-files`, `docs-from-template`, `docs-document-text`. No apps yet.
+- All 44 unit tests pass; `check --cli` passes. All are published to `~/Tipeline/hub` and
+  synced into `~/Tipeline/plugins`.
+- **None of the Google plugins has run against a real Google account yet.** The user is
+  setting up OAuth credentials; `~/Tipeline/.env` has no `GOOGLE_CLIENT_ID` yet. Expect
+  fixes from the first real runs.
+- Nothing is committed (no first commit yet).
+- The user's older custom Google Docs plugin (charts, used by their Lighthouse workflows)
+  was renamed on this machine to `~/Tipeline/plugins/google-docs-custom`, group
+  `googledocscustom`, so the new `google-docs` could take the `googledocs` name. Its
+  source in `tipeline/examples/plugins/google-docs/` still says `googledocs`; renaming it
+  there is pending (needs its own branch in the tipeline repo).
+
+## Open follow-ups
+
+- Run every Google demo against a real account and fix what breaks.
+- Next integrations: see [Integration roadmap](#integration-roadmap). The user needs to
+  create the test accounts first.
+- Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
+  optionally auto-create missing globals for token reuse; maybe Core-managed credentials
+  with token refresh, so plugins could declare `credentials` instead of taking a token.
+- Publishing to the Drupal hub: `npm run publish:hub` talks to the `tipeline_hub_publish`
+  module in `tipeline-hub` (`GET /api/publish/items`, `POST /api/publish`, key from
+  `drush tipeline-hub:publish-key <user>`). Uploads are drafts, matched on the catalog
+  identifier. The user publishes to the local site (dev.tipeline-hub.drt.localhost, Caddy
+  CA) as account `tipeline` since 2026-10-26; the routine is in README → Releasing a change.
+  That account has no Publisher ID yet (the dummy `dummy-tipeline` holds `tipeline`). The
+  dummy "Drupal" item owns group `drupal`, so our `drupal` plugin is refused until the
+  dummy content is removed. The module is on `tipeline-hub`'s `dev` (pushed), but isn't
+  in the hub recipe yet.
+- Triggers (n8n's "on new email" style) don't exist in Tipeline; only schedules. Decide
+  before building trigger-like workflows.

@@ -1,0 +1,143 @@
+version: 1.0.1
+name: 'Sheets: Rows from a Google Sheet'
+description: |
+  Reads the rows of one tab of a Google Sheet, using its first row as column names.
+  Returns the rows as records, the column names, how many rows there are, and a summary.
+  Other workflows can call it to read a sheet.
+
+  Needs the Google Sheets plugin (group googlesheets) from the hub, Google OAuth2
+  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally
+  a global variable "googleSheetsToken" (type OAuth Token) so you only sign in once. Each row has a
+  _row field with its row number in the sheet.
+author: Tipeline
+tags: [sheets, spreadsheet, google-sheets, rows, table, data, google]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: spreadsheet
+      label: Spreadsheet
+      description: The Google Sheet's link (copy it from the address bar) or its ID.
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: tab
+      label: Tab
+      description: The tab to read, e.g. Orders. Empty = the first tab.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many rows and which columns the tab has.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: rowCount
+      label: Rows
+      description: Number of rows below the column names.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: columns
+      label: Columns
+      description: The column names from the first row, in order.
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: rows
+      label: Rows
+      description: Each row as a record keyed by column name, plus _row (its row number in the sheet).
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: object, name: info, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/spreadsheets'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleSheetsToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleSheetsToken
+        value: '{= googleToken =}'
+
+    - group: googlesheets
+      name: getSpreadsheet
+      label: Read the spreadsheet's tabs
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ spreadsheet }}'
+      destination: info
+
+    - group: googlesheets
+      name: getRows
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ info.id }}'
+        range: '{{ tab }}'
+      destination: rows
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const name = tab || info.sheets[0]?.title;
+          if (tab && !info.sheets.some((s) => s.title === tab)) {
+            throw new Error(`"${info.title}" has no tab "${tab}". Tabs: ${info.sheets.map((s) => s.title).join(', ')}`);
+          }
+          const columns = rows.length ? Object.keys(rows[0]).filter((k) => k !== '_row') : [];
+          const summary = rows.length === 0
+            ? `The "${name}" tab of "${info.title}" has no rows.`
+            : `The "${name}" tab of "${info.title}" has ${rows.length} row${rows.length === 1 ? '' : 's'} ` +
+              `with the columns ${columns.join(', ')}.`;
+          return { columns, rowCount: rows.length, summary };
+        context:
+          rows: '{= rows =}'
+          info: '{= info =}'
+          tab: '{{ tab }}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: columns
+        value: '{= result.columns =}'
+    - group: variable
+      name: set
+      params:
+        name: rowCount
+        value: '{= result.rowCount =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

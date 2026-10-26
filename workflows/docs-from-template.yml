@@ -1,0 +1,130 @@
+version: 1.0.1
+name: 'Docs: New document from a Google Docs template'
+description: |
+  Makes a new Google Doc from a template document by filling in its {{ placeholders }},
+  such as a proposal, letter, invoice or contract. Returns the new document's link, which
+  placeholders were filled, any the values didn't cover, and a summary.
+
+  The template is copied and never changed. Write placeholders in it as {{ name }} or
+  {{name}}. Needs the Google Docs plugin (group googledocs) from the hub, Google OAuth2
+  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally a
+  global variable "googleDocsToken" (type OAuth Token) so you only sign in once.
+author: Tipeline
+tags: [docs, google-docs, template, document, proposal, letter, contract, mail-merge, google]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: template
+      label: Template
+      description: The template document's link (copy it from the address bar) or its ID.
+      value: ''
+      required: true
+      visibility: public
+    - type: object
+      name: values
+      label: Values
+      description: 'What goes in each placeholder, by name, e.g. { "customer": "Ana Pérez", "total": "$1,200" }.'
+      value: {}
+      required: true
+      visibility: public
+    - type: string
+      name: title
+      label: Title
+      description: The new document's title, e.g. Proposal for Ana Pérez. Empty = "Copy of" the template's title.
+      value: ''
+      visibility: public
+    - type: string
+      name: folder
+      label: Folder
+      description: Drive folder link or ID to put it in. Empty = next to the template.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: The new document's title and link, and any placeholders left unfilled.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: url
+      label: Document link
+      description: Link to the new document.
+      value: ''
+      visibility: public
+      output: true
+    - type: array
+      name: missing
+      label: Not in the template
+      description: Values whose placeholder wasn't found in the template, usually a misspelt name.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: object, name: doc, value: {}, visibility: private }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/documents'
+          - 'https://www.googleapis.com/auth/drive'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleDocsToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleDocsToken
+        value: '{= googleToken =}'
+
+    - group: googledocs
+      name: fillTemplate
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        templateId: '{{ template }}'
+        values: '{= values =}'
+        title: '{{ title }}'
+        folderId: '{{ folder }}'
+      destination: doc
+
+    - group: variable
+      name: set
+      params:
+        name: url
+        value: '{{ doc.url }}'
+    - group: variable
+      name: set
+      params:
+        name: missing
+        value: '{= doc.missing =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const filled = Object.values(doc.replacements).reduce((sum, n) => sum + n, 0);
+          let summary = `Made "${doc.title}" (${doc.url}) with ${filled} placeholder${filled === 1 ? '' : 's'} filled.`;
+          if (doc.missing.length) summary += ` Not found in the template: ${doc.missing.join(', ')}.`;
+          return summary;
+        context:
+          doc: '{= doc =}'
+      destination: summary

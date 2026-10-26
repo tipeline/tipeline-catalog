@@ -1,0 +1,176 @@
+version: 1.0.0
+name: 'Test: Google Docs plugin'
+description: >
+  Runs every googledocs action against your account: creates a template document from
+  Markdown, fills it in as a new "Tipeline test proposal …", appends a heading and a
+  paragraph, replaces text, inserts an image and a page break, reads the proposal back as
+  Markdown, replaces the template's content, and exports the proposal as a PDF to
+  ./downloads. Both test documents stay in My Drive; delete them afterwards.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Google Docs plugin on.
+    2. In Google Cloud Console, enable the Google Docs API and the Google Drive API and
+       create OAuth2 credentials (Desktop app type).
+    3. Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in ~/Tipeline/.env.
+    4. Optional: create a global variable "googleDocsToken" (type OAuth Token) so the sign-in is
+       reused on the next run.
+
+  Placeholders typed in a workflow, like the template's, are wrapped in raw tags so
+  Tipeline doesn't fill them in itself.
+author: Tipeline
+tags: [test, google, docs]
+
+pipeline:
+  variables:
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: string, name: stamp, value: '' }
+    - { type: object, name: template, value: {} }
+    - { type: object, name: proposal, value: {} }
+    - { type: object, name: changed, value: {} }
+    - { type: object, name: doc, value: {} }
+    - { type: string, name: pdfPath, value: '' }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/documents'
+          - 'https://www.googleapis.com/auth/drive'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleDocsToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleDocsToken
+        value: '{= googleToken =}'
+
+    - group: script
+      name: runScript
+      label: Name this test run
+      params:
+        code: return new Date().toISOString().slice(0, 16).replace('T', ' ');
+      destination: stamp
+
+    - group: googledocs
+      name: createDocument
+      label: Create a template from Markdown
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        title: 'Tipeline test template {{ stamp }}'
+        format: markdown
+        content: |
+          {% raw %}
+          # Proposal for {{ customer }}
+
+          **Status:** DRAFT
+
+          | Item | Price |
+          |------|-------|
+          | Setup | {{total}} |
+
+          Prepared on {{ date }}. Unknown: {{ notFilled }}
+          {% endraw %}
+      destination: template
+
+    - group: googledocs
+      name: fillTemplate
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        templateId: '{{ template.url }}'
+        title: 'Tipeline test proposal {{ stamp }}'
+        values:
+          customer: Ana Pérez
+          total: '$1,200'
+          date: '{{ stamp }}'
+      destination: proposal
+
+    - group: googledocs
+      name: appendText
+      label: Add a heading
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ proposal.id }}'
+        text: Next steps
+        style: HEADING_2
+
+    - group: googledocs
+      name: appendText
+      label: Add a paragraph
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ proposal.id }}'
+        text: 'Call Ana on Monday. ✓'
+
+    - group: googledocs
+      name: replaceText
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ proposal.id }}'
+        find: DRAFT
+        replace: FINAL
+      destination: changed
+
+    - group: googledocs
+      name: insertImage
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ proposal.id }}'
+        imageUrl: 'https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png'
+        width: 136
+
+    - group: googledocs
+      name: batchUpdate
+      label: Add a page break
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ proposal.id }}'
+        requests:
+          - insertPageBreak:
+              endOfSegmentLocation: {}
+
+    - group: googledocs
+      name: getDocument
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ proposal.url }}'
+        format: markdown
+      destination: doc
+
+    - group: googledocs
+      name: replaceContent
+      label: Replace the template's content
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ template.id }}'
+        format: html
+        content: '<h1>Replaced</h1><p>This template was replaced by the test.</p>'
+
+    - group: googledocs
+      name: exportDocument
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ proposal.id }}'
+        format: pdf
+        path: ./downloads
+      destination: pdfPath
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Filled "{{ proposal.title }}": replacements {{ proposal.replacements | json }}, not in
+          the template: {{ proposal.missing | join: ', ' }}. {{ changed.replaced }} DRAFT → FINAL.
+          The proposal has {{ doc.wordCount }} words; PDF saved to {{ pdfPath }}.
+          Proposal: {{ proposal.url }} Template: {{ template.url }}

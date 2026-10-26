@@ -1,0 +1,9 @@
+{
+  "name": "tipeline-plugin-drupal",
+  "version": "1.0.6",
+  "private": true,
+  "type": "module",
+  "description": "Drupal content actions (JSON:API) for Tipeline.",
+  "main": "index.mjs",
+  "dependencies": {}
+}

@@ -1,0 +1,171 @@
+version: 1.0.0
+name: 'Test: Gmail plugin'
+description: >
+  Runs every gmail action against your account: sends you an email with an attachment,
+  reads it back, stars it, marks it unread and read, saves its attachment to
+  ./downloads, replies to it, saves a draft, searches your sent mail, and moves the test
+  messages to the trash. The draft "Tipeline test draft …" stays in Drafts; delete it by
+  hand.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Gmail plugin on.
+    2. In Google Cloud Console, enable the Gmail API and create OAuth2 credentials
+       (Desktop app type).
+    3. Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in ~/Tipeline/.env.
+    4. Optional: create a global variable "gmailToken" (type OAuth Token) so the sign-in is reused
+       on the next run.
+author: Tipeline
+tags: [test, google, gmail, email]
+
+pipeline:
+  variables:
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: string, name: stamp, value: '' }
+    - { type: object, name: profile, value: {} }
+    - { type: array, name: labels, value: [] }
+    - { type: object, name: sent, value: {} }
+    - { type: object, name: email, value: {} }
+    - { type: object, name: labelled, value: {} }
+    - { type: array, name: saved, value: [] }
+    - { type: object, name: reply, value: {} }
+    - { type: object, name: draft, value: {} }
+    - { type: array, name: recent, value: [] }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/gmail.modify'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.gmailToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.gmailToken
+        value: '{= googleToken =}'
+
+    - group: script
+      name: runScript
+      label: Name this test run
+      params:
+        code: return new Date().toISOString().slice(0, 16).replace('T', ' ');
+      destination: stamp
+
+    - group: gmail
+      name: getProfile
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+      destination: profile
+
+    - group: gmail
+      name: listLabels
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+      destination: labels
+
+    - group: gmail
+      name: sendEmail
+      label: Send a test email to yourself
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        to: 'Tipeline Test <{{ profile.emailAddress }}>'
+        subject: 'Tipeline test {{ stamp }} — ñandú ✓'
+        text: "Plain-text body.\nSecond line."
+        html: '<p>HTML body with <b>bold</b> and ñ.</p>'
+        attachments: ./sample-attachment.txt
+      destination: sent
+
+    - group: gmail
+      name: getMessage
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+      destination: email
+
+    - group: gmail
+      name: modifyLabels
+      label: Star it
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+        add: STARRED
+      destination: labelled
+
+    - group: gmail
+      name: markAsUnread
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+
+    - group: gmail
+      name: markAsRead
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+
+    - group: gmail
+      name: saveAttachments
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+        folder: ./downloads
+      destination: saved
+
+    - group: gmail
+      name: replyToMessage
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+        text: 'A reply in the same thread.'
+      destination: reply
+
+    - group: gmail
+      name: createDraft
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        to: '{{ profile.emailAddress }}'
+        subject: 'Tipeline test draft {{ stamp }}'
+        text: 'Delete me.'
+      destination: draft
+
+    - group: gmail
+      name: searchMessages
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        query: 'in:sent newer_than:1d'
+        maxResults: 5
+      destination: recent
+
+    - group: gmail
+      name: trashMessage
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ reply.id }}'
+
+    - group: gmail
+      name: trashMessage
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Signed in as {{ profile.emailAddress }} ({{ labels | size }} labels). Sent
+          "{{ email.subject }}" with {{ email.attachments | size }} attachment(s), saved to
+          {{ saved.first.path }}. Labels after starring: {{ labelled.labelIds | join: ', ' }}.
+          Reply {{ reply.id }} went to thread {{ reply.threadId }}; draft {{ draft.id }} saved;
+          {{ recent | size }} recent sent messages found. The test email and reply are in the trash.

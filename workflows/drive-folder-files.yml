@@ -1,0 +1,136 @@
+version: 1.0.1
+name: 'Drive: Files in a Google Drive folder'
+description: |
+  Lists the files in a Google Drive folder, newest first, or your most recently changed
+  files anywhere in Drive. Returns each file's name, type, size, last change and link, how
+  many there are, and a summary.
+
+  Needs the Google Drive plugin (group googledrive) from the hub, Google OAuth2
+  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally
+  a global variable "googleDriveToken" (type OAuth Token) so you only sign in once. Subfolders are
+  listed but not opened.
+author: Tipeline
+tags: [drive, google-drive, files, folder, documents, recent, google]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: folder
+      label: Folder
+      description: The folder's link (copy it from the address bar) or its ID. Empty = anywhere in Drive.
+      value: ''
+      visibility: public
+    - type: string
+      name: nameContains
+      label: Name contains
+      description: Only files whose name contains this, e.g. invoice. Empty = all files.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many files there are, how much space they take and which changed last.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Files
+      description: Number of files and folders found, at most 100.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: files
+      label: Files
+      description: Each file, newest change first, with name, type, folder, size in bytes, modifiedTime and webViewLink.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/drive'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleDriveToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleDriveToken
+        value: '{= googleToken =}'
+
+    - group: googledrive
+      name: listFiles
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        folderId: '{{ folder }}'
+        nameContains: '{{ nameContains }}'
+        maxResults: 100
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const kind = (m) => {
+            if (m === 'application/vnd.google-apps.folder') return 'folder';
+            if (m.startsWith('application/vnd.google-apps.')) return `Google ${m.split('.').pop()}`;
+            return m;
+          };
+          const files = found.map((f) => ({
+            name: f.name, type: kind(f.mimeType), folder: f.folder, size: f.size,
+            modifiedTime: f.modifiedTime, webViewLink: f.webViewLink,
+          }));
+          const bytes = files.reduce((sum, f) => sum + (f.size ?? 0), 0);
+          const size = bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`;
+          const where = folder ? 'in the folder' : 'in your Drive';
+          const filter = nameContains ? ` with "${nameContains}" in the name` : '';
+          const summary = files.length === 0
+            ? `No files ${where}${filter}.`
+            : `${files.length}${files.length === 100 ? '+' : ''} item${files.length === 1 ? '' : 's'} ${where}${filter}, ${size} in all; ` +
+              `last changed: "${files[0].name}" on ${String(files[0].modifiedTime).slice(0, 10)}.`;
+          return { files, count: files.length, summary };
+        context:
+          found: '{= found =}'
+          folder: '{{ folder }}'
+          nameContains: '{{ nameContains }}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: files
+        value: '{= result.files =}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

@@ -1,0 +1,132 @@
+version: 1.0.0
+name: Drupal Plugin Example
+description: >
+  Demonstrates the drupal plugin (plugins/drupal/index.mjs): create a piece of
+  content via JSON:API, read it back by UUID, update one of its fields, make a generic
+  authorized API call against a filtered listing endpoint, then delete the content.
+
+  The plugin doesn't assume any particular auth scheme — every action takes a plain "auth"
+  string and sends it as the Authorization header verbatim, scheme included. This demo uses
+  the built-in api group's basicAuth action to base64-encode a username/password pair (no
+  network call — Basic Auth has no separate login step) and builds "Basic {{ value }}" at
+  each call site; swapping to OAuth2/JWT instead is a YAML change, not a plugin change —
+  just reuse a token the same way as "Bearer {{ token.access_token }}".
+
+  Setup:
+    1. Run `npm run sync` in tipeline-catalog, which copies plugins/drupal/ to ~/Tipeline/plugins/drupal/ so
+       PluginLoader picks it up on core startup.
+    2. On the target Drupal site, enable the core JSON:API module and the core
+       Basic Auth module (admin/modules) — both ship with Drupal core, no contrib
+       modules required.
+    3. Set DRUPAL_BASE_URL / DRUPAL_USER / DRUPAL_PASS in .env next to this file or in
+       ~/Tipeline/.env.
+
+  Interpolation syntax:
+    {{ var }}      — LiquidJS string interpolation (produces a string)
+    {{ obj.prop }} — access a nested property
+    {= varName =}  — raw variable injection (preserves original type, e.g. objects)
+
+author: Jose Daniel Estrada
+
+pipeline:
+  variables:
+    - type: string
+      name: drupalAuth
+      value: ''
+    - type: object
+      name: newNode
+      value: {}
+    - type: object
+      name: fetchedNode
+      value: {}
+    - type: object
+      name: updatedNode
+      value: {}
+    - type: object
+      name: publishedArticles
+      value: {}
+
+  actions:
+    # ------------------------------------------------------------------
+    # 1. HTTP Basic Auth (built-in api group) — base64-encodes
+    #    "username:password", no network call made here (Basic Auth has
+    #    no login step). Point destination at a global variable (e.g.
+    #    _global.drupalAuth) to persist and reuse it across runs with no
+    #    extra step; this demo uses a plain task variable instead, for a
+    #    self-contained example.
+    # ------------------------------------------------------------------
+    - group: api
+      name: basicAuth
+      params:
+        username: '{{ env.DRUPAL_USER }}'
+        password: '{{ env.DRUPAL_PASS }}'
+      destination: drupalAuth
+
+    # ------------------------------------------------------------------
+    # 2. Create an article. "auth" is a plain string, interpolated with
+    #    {{ }} just like an OAuth2 access_token would be — "attributes" is
+    #    a plain object variable, so it's passed raw via {= =} instead.
+    # ------------------------------------------------------------------
+    - group: drupal
+      name: createContent
+      params:
+        baseUrl: '{{ env.DRUPAL_BASE_URL }}'
+        auth: 'Basic {{ drupalAuth }}'
+        contentType: article
+        attributes:
+          title: 'Hello from Tipeline'
+          body:
+            value: '<p>Created via the drupal plugin.</p>'
+            format: basic_html
+      destination: newNode
+
+    # ------------------------------------------------------------------
+    # 3. Read the article back by UUID.
+    # ------------------------------------------------------------------
+    - group: drupal
+      name: getContent
+      params:
+        baseUrl: '{{ env.DRUPAL_BASE_URL }}'
+        auth: 'Basic {{ drupalAuth }}'
+        contentType: article
+        uuid: '{{ newNode.id }}'
+      destination: fetchedNode
+
+    # ------------------------------------------------------------------
+    # 4. Update the article's title.
+    # ------------------------------------------------------------------
+    - group: drupal
+      name: updateContent
+      params:
+        baseUrl: '{{ env.DRUPAL_BASE_URL }}'
+        auth: 'Basic {{ drupalAuth }}'
+        contentType: article
+        uuid: '{{ newNode.id }}'
+        attributes:
+          title: 'Updated by Tipeline'
+      destination: updatedNode
+
+    # ------------------------------------------------------------------
+    # 5. Generic authorized API call — list published articles, newest
+    #    first. Any JSON:API filter/sort syntax works here since apiCall
+    #    is a thin authorized passthrough, not JSON:API-shape-specific.
+    # ------------------------------------------------------------------
+    - group: drupal
+      name: apiCall
+      params:
+        baseUrl: '{{ env.DRUPAL_BASE_URL }}'
+        auth: 'Basic {{ drupalAuth }}'
+        method: GET
+        path: '/jsonapi/node/article?filter[status]=1&sort=-created'
+      destination: publishedArticles
+
+    # ------------------------------------------------------------------
+    # 6. Delete the article created in step 2.
+    # ------------------------------------------------------------------
+    - group: drupal
+      name: deleteContent
+      params:
+        baseUrl: '{{ env.DRUPAL_BASE_URL }}'
+        auth: 'Basic {{ drupalAuth }}'
+        contentType: article
+        uuid: '{{ newNode.id }}'

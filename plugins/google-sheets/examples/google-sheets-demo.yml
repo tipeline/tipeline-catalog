@@ -1,0 +1,160 @@
+version: 1.0.0
+name: 'Test: Google Sheets plugin'
+description: >
+  Runs every googlesheets action against your account: creates a new spreadsheet called
+  "Tipeline test …", writes column names, appends rows, reads them back, finds and updates
+  a row, adds and clears a tab, and prints the spreadsheet's link. Delete the spreadsheet
+  afterwards.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Google Sheets plugin on.
+    2. In Google Cloud Console, enable the Google Sheets API and create OAuth2 credentials
+       (Desktop app type).
+    3. Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in ~/Tipeline/.env.
+    4. Optional: create a global variable "googleSheetsToken" (type OAuth Token) so the sign-in is
+       reused on the next run.
+author: Tipeline
+tags: [test, google, sheets]
+
+pipeline:
+  variables:
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: string, name: stamp, value: '' }
+    - { type: object, name: sheet, value: {} }
+    - { type: object, name: appended, value: {} }
+    - { type: array, name: rows, value: [] }
+    - { type: array, name: unpaid, value: [] }
+    - { type: object, name: updated, value: {} }
+    - { type: object, name: tab, value: {} }
+    - { type: object, name: cleared, value: {} }
+    - { type: object, name: info, value: {} }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/spreadsheets'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleSheetsToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleSheetsToken
+        value: '{= googleToken =}'
+
+    - group: script
+      name: runScript
+      label: Name this test run
+      params:
+        code: return new Date().toISOString().slice(0, 16).replace('T', ' ');
+      destination: stamp
+
+    - group: googlesheets
+      name: createSpreadsheet
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        title: 'Tipeline test {{ stamp }}'
+        sheets: 'Orders'
+      destination: sheet
+
+    - group: googlesheets
+      name: updateRange
+      label: Write the column names
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.url }}'
+        range: 'Orders!A1'
+        values: [['Customer', 'Total', 'Status']]
+
+    - group: googlesheets
+      name: appendRows
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        range: Orders
+        rows:
+          - { Customer: 'Ana', Total: 120, Status: 'Paid' }
+          - { Customer: 'Bo', Total: 75.5, Status: 'Unpaid' }
+          - ['Cy', 300, 'Unpaid']
+      destination: appended
+
+    - group: googlesheets
+      name: getRows
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        range: Orders
+      destination: rows
+
+    - group: googlesheets
+      name: findRows
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        range: Orders
+        column: Status
+        value: unpaid
+      destination: unpaid
+
+    - group: googlesheets
+      name: updateRow
+      label: Mark the first unpaid row as paid
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        sheet: Orders
+        row: '{{ unpaid.first._row }}'
+        values: { Status: 'Paid' }
+      destination: updated
+
+    - group: googlesheets
+      name: addSheet
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        title: Scratch
+      destination: tab
+
+    - group: googlesheets
+      name: updateRange
+      label: Fill the new tab
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        range: 'Scratch!A1'
+        values: [['to be cleared', 1], ['also cleared', 2]]
+
+    - group: googlesheets
+      name: clearRange
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        range: 'Scratch!A1:B2'
+      destination: cleared
+
+    - group: googlesheets
+      name: getSpreadsheet
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+      destination: info
+
+    - group: system
+      name: message
+      params:
+        text: >
+          {{ info.title }} has tabs {{ info.sheets | map: 'title' | join: ', ' }}.
+          Read {{ rows | size }} rows; {{ unpaid | size }} were unpaid and row {{ updated.row }}
+          is now paid. Open it: {{ info.url }}

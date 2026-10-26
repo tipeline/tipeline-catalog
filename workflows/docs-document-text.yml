@@ -1,0 +1,111 @@
+version: 1.0.1
+name: 'Docs: Text of a Google Doc'
+description: |
+  Reads a Google Doc and returns its title, its text as Markdown (headings, lists, tables
+  and links kept), its word count, when it last changed, and a summary. Use it to answer
+  questions about a document or pass its content to other workflows.
+
+  Needs the Google Docs plugin (group googledocs) from the hub, Google OAuth2 credentials in
+  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally a global
+  variable "googleDocsToken" (type OAuth Token) so you only sign in once.
+author: Tipeline
+tags: [docs, google-docs, document, text, content, read, markdown, google]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: document
+      label: Document
+      description: The document's link (copy it from the address bar) or its ID.
+      value: ''
+      required: true
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: The document's title, length and when it last changed.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: title
+      label: Title
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: content
+      label: Content
+      description: The document's text as Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: wordCount
+      label: Words
+      description: Number of words in the document.
+      value: 0
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: object, name: doc, value: {}, visibility: private }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/documents'
+          - 'https://www.googleapis.com/auth/drive'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleDocsToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleDocsToken
+        value: '{= googleToken =}'
+
+    - group: googledocs
+      name: getDocument
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        documentId: '{{ document }}'
+        format: markdown
+      destination: doc
+
+    - group: variable
+      name: set
+      params:
+        name: title
+        value: '{{ doc.title }}'
+    - group: variable
+      name: set
+      params:
+        name: content
+        value: '{{ doc.content }}'
+    - group: variable
+      name: set
+      params:
+        name: wordCount
+        value: '{= doc.wordCount =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '"{{ doc.title }}" has {{ doc.wordCount }} words and last changed on {{ doc.modifiedTime | slice: 0, 10 }}.'

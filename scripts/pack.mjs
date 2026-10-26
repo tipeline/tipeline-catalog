@@ -1,0 +1,123 @@
+// Builds the hub from this repo into a folder laid out the way Tipeline's
+// hubs expect (the same layout a local_folder hub uses):
+//
+//   <out>/hub.json             the catalog
+//   <out>/plugins/<id>.zip     plugin folder, flat (no enclosing folder)
+//   <out>/tasks/<id>.yml       workflows
+//   <out>/apps/<id>.yml        apps
+//   <out>/images/<id>.<ext>    optional images
+//
+//   npm run pack                 → dist/hub
+//   npm run pack -- --out <dir>
+//
+// Identifiers are folder/file names. Each item gets a sha256 checksum, which
+// Core verifies before installing. updatedAt is kept from the previous pack
+// while an item's version is unchanged, so it means "this version came out".
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import {
+  ROOT,
+  pluginDirs,
+  hubYamlItems,
+  identifierOf,
+  readYaml,
+  readJson,
+  loadPlugin,
+  firstParagraph,
+  imageFor,
+  PLUGIN_EXCLUDES,
+} from './lib.mjs';
+
+export async function pack(outDir) {
+  const check = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check.mjs')], { encoding: 'utf8' });
+  if (check.status !== 0) {
+    throw new Error(`npm run check fails — fix it before packing:\n${check.stdout}${check.stderr}`);
+  }
+
+  const previous = fs.existsSync(path.join(outDir, 'hub.json')) ? readJson(path.join(outDir, 'hub.json')).items ?? [] : [];
+  const previousOf = (type, identifier) => previous.find((i) => i.type === type && i.identifier === identifier);
+  const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+  fs.rmSync(outDir, { recursive: true, force: true });
+  for (const sub of ['plugins', 'tasks', 'apps', 'images']) fs.mkdirSync(path.join(outDir, sub), { recursive: true });
+
+  const sha256 = (file) => `sha256:${crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`;
+  const copyImage = (source, identifier, type) => {
+    if (!source) return undefined;
+    const published = `images/${type === 'task' ? '' : `${type}-`}${identifier}${path.extname(source)}`;
+    fs.copyFileSync(source, path.join(outDir, published));
+    return published;
+  };
+  const stamp = (type, identifier, version) => {
+    const before = previousOf(type, identifier);
+    return before && before.version === version && before.updatedAt ? before.updatedAt : now;
+  };
+
+  const items = [];
+
+  for (const dir of pluginDirs()) {
+    const identifier = path.basename(dir);
+    const { definition } = await loadPlugin(dir);
+    const file = `plugins/${identifier}.zip`;
+    const zipPath = path.join(outDir, file);
+    const entries = fs.readdirSync(dir).filter((name) => !PLUGIN_EXCLUDES.has(name)).sort();
+    // -X: no extra file attributes; -r: plugin subfolders (lib/, assets/) keep their paths.
+    const zip = spawnSync('zip', ['-q', '-X', '-r', zipPath, ...entries], { cwd: dir, encoding: 'utf8' });
+    if (zip.status !== 0) throw new Error(`zip failed for ${identifier}: ${zip.stderr}`);
+
+    items.push({
+      type: 'plugin',
+      identifier,
+      name: definition.name,
+      description: definition.description,
+      author: definition.author,
+      version: definition.version,
+      updatedAt: stamp('plugin', identifier, definition.version),
+      file,
+      checksum: sha256(zipPath),
+      image: copyImage(imageFor('plugin', dir), identifier, 'plugin'),
+      group: definition.group,
+    });
+  }
+
+  for (const { type, file: source } of hubYamlItems()) {
+    const identifier = identifierOf(source);
+    const doc = readYaml(source);
+    const file = `${type === 'task' ? 'tasks' : 'apps'}/${identifier}.yml`;
+    fs.copyFileSync(source, path.join(outDir, file));
+    items.push({
+      type,
+      identifier,
+      name: doc.name,
+      description: firstParagraph(doc.description),
+      author: doc.author,
+      version: doc.version,
+      updatedAt: stamp(type, identifier, doc.version),
+      file,
+      checksum: sha256(path.join(outDir, file)),
+      image: copyImage(imageFor(type, source), identifier, type),
+    });
+  }
+
+  const catalog = {
+    updatedAt: now,
+    items: items.map((item) => Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined))),
+  };
+  fs.writeFileSync(path.join(outDir, 'hub.json'), `${JSON.stringify(catalog, null, 2)}\n`);
+  return catalog;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const flag = process.argv.indexOf('--out');
+  const outDir = path.resolve(flag > -1 ? process.argv[flag + 1] : path.join(ROOT, 'dist', 'hub'));
+  try {
+    const catalog = await pack(outDir);
+    for (const item of catalog.items) console.log(`${item.type.padEnd(6)} ${item.identifier.padEnd(24)} ${item.version}`);
+    console.log(`\n${catalog.items.length} items → ${outDir}`);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+}

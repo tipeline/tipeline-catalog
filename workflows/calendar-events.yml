@@ -1,0 +1,166 @@
+version: 1.0.1
+name: 'Calendar: Events between two dates in Google Calendar'
+description: |
+  Events in your Google Calendar between two dates, such as today, this week or a given
+  month. Returns each event's title, start, end, location and Meet link, how many there
+  are, and a summary of the busiest days.
+
+  Needs the Google Calendar plugin (group googlecalendar) from the hub, Google OAuth2
+  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally
+  a global variable "googleCalendarToken" (type OAuth Token) so you only sign in once. Events you
+  declined are left out.
+author: Tipeline
+tags: [calendar, events, meetings, agenda, schedule, appointments, google]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: date
+      name: dateFrom
+      label: From
+      description: First day included. Empty = today.
+      visibility: public
+    - type: date
+      name: dateTo
+      label: To
+      description: Last day included. Empty = the same day as From.
+      visibility: public
+    - type: string
+      name: calendar
+      label: Calendar
+      description: Calendar ID, e.g. a shared calendar's address. Empty = your main calendar.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many events there are in the period and which days are busiest.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: period
+      label: Period
+      description: The days covered, e.g. 2026-10-26 to 2026-10-30.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Events
+      description: Number of events in the period.
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: events
+      label: Events
+      description: Each event in start order, with title, start, end, allDay, location and meetLink.
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: object, name: days, value: {}, visibility: private }
+    - { type: array, name: found, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/calendar'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleCalendarToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleCalendarToken
+        value: '{= googleToken =}'
+
+    # Date inputs hold a date and time; the plugin takes plain days such as 2026-10-26.
+    - group: script
+      name: runScript
+      label: Work out the days
+      params:
+        code: |
+          const pad = (n) => String(n).padStart(2, '0');
+          const now = new Date();
+          const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+          const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+          const from = day(dateFrom) || today;
+          const to = day(dateTo) || from;
+          if (to < from) throw new Error(`"To" (${to}) is before "From" (${from})`);
+          return { from, to };
+        context:
+          dateFrom: '{= dateFrom =}'
+          dateTo: '{= dateTo =}'
+      destination: days
+
+    - group: googlecalendar
+      name: listEvents
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        calendarId: '{{ calendar }}'
+        from: '{{ days.from }}'
+        to: '{{ days.to }}'
+      destination: found
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const period = from === to ? from : `${from} to ${to}`;
+          const events = found.map(({ title, start, end, allDay, location, meetLink }) =>
+            ({ title, start, end, allDay, location, meetLink }));
+          const perDay = {};
+          for (const e of found) perDay[String(e.start).slice(0, 10)] = (perDay[String(e.start).slice(0, 10)] ?? 0) + 1;
+          const busiest = Object.entries(perDay).sort((a, b) => b[1] - a[1]).slice(0, 2)
+            .map(([d, n]) => `${d} (${n})`);
+          let summary;
+          if (events.length === 0) summary = `No events on ${period}.`;
+          else if (from === to) summary = `${events.length} event${events.length === 1 ? '' : 's'} on ${from}, the first "${events[0].title}" at ${events[0].allDay ? 'all day' : String(events[0].start).slice(11, 16)}.`;
+          else summary = `${events.length} events from ${period}; busiest: ${busiest.join(', ')}.`;
+          return { events, count: events.length, period, summary };
+        context:
+          found: '{= found =}'
+          from: '{{ days.from }}'
+          to: '{{ days.to }}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: events
+        value: '{= result.events =}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: period
+        value: '{{ result.period }}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'

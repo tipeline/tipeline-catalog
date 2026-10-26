@@ -1,0 +1,160 @@
+version: 1.0.0
+name: 'Test: Google Calendar plugin'
+description: >
+  Runs every googlecalendar action against your main calendar: lists your calendars,
+  creates a timed event with a Google Meet link and an all-day event tomorrow, adds one
+  with quick add, reads, updates and lists them, checks tomorrow's busy times, and
+  deletes the three test events. No guests are invited and no emails are sent.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Google Calendar plugin on.
+    2. In Google Cloud Console, enable the Google Calendar API and create OAuth2
+       credentials (Desktop app type).
+    3. Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in ~/Tipeline/.env.
+    4. Optional: create a global variable "googleCalendarToken" (type OAuth Token) so the sign-in is
+       reused on the next run.
+author: Tipeline
+tags: [test, google, calendar]
+
+pipeline:
+  variables:
+    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: string, name: tomorrow, value: '' }
+    - { type: array, name: calendars, value: [] }
+    - { type: object, name: meeting, value: {} }
+    - { type: object, name: allDay, value: {} }
+    - { type: object, name: quick, value: {} }
+    - { type: object, name: fetched, value: {} }
+    - { type: object, name: updated, value: {} }
+    - { type: array, name: events, value: [] }
+    - { type: array, name: busy, value: [] }
+
+  actions:
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/calendar'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleCalendarToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleCalendarToken
+        value: '{= googleToken =}'
+
+    - group: script
+      name: runScript
+      label: Work out tomorrow's date
+      params:
+        code: |
+          const d = new Date();
+          d.setDate(d.getDate() + 1);
+          const pad = (n) => String(n).padStart(2, '0');
+          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      destination: tomorrow
+
+    - group: googlecalendar
+      name: listCalendars
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+      destination: calendars
+
+    - group: googlecalendar
+      name: createEvent
+      label: Create a timed event with Meet
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        title: 'Tipeline test meeting'
+        start: '{{ tomorrow }}T10:00'
+        end: '{{ tomorrow }}T10:30'
+        description: 'Created by the Google Calendar plugin test. Safe to delete.'
+        meet: true
+      destination: meeting
+
+    - group: googlecalendar
+      name: createEvent
+      label: Create an all-day event
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        title: 'Tipeline test all-day'
+        start: '{{ tomorrow }}'
+      destination: allDay
+
+    - group: googlecalendar
+      name: quickAddEvent
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        text: 'Tipeline test quick add {{ tomorrow }} 3pm'
+      destination: quick
+
+    - group: googlecalendar
+      name: getEvent
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        eventId: '{{ meeting.id }}'
+      destination: fetched
+
+    - group: googlecalendar
+      name: updateEvent
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        eventId: '{{ meeting.id }}'
+        location: 'Room 4'
+        start: '{{ tomorrow }}T11:00'
+        end: '{{ tomorrow }}T11:45'
+      destination: updated
+
+    - group: googlecalendar
+      name: listEvents
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        from: '{{ tomorrow }}'
+        query: 'Tipeline test'
+      destination: events
+
+    - group: googlecalendar
+      name: freeBusy
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        from: '{{ tomorrow }}'
+      destination: busy
+
+    - group: googlecalendar
+      name: deleteEvent
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        eventId: '{{ meeting.id }}'
+
+    - group: googlecalendar
+      name: deleteEvent
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        eventId: '{{ allDay.id }}'
+
+    - group: googlecalendar
+      name: deleteEvent
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        eventId: '{{ quick.id }}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          {{ calendars | size }} calendars. Tomorrow ({{ tomorrow }}) the test events were:
+          {{ events | map: 'title' | join: ', ' }}. The meeting got Meet link {{ fetched.meetLink }}
+          and moved to {{ updated.start }} in {{ updated.location }}. The all-day event ends
+          {{ allDay.end }}; quick add made "{{ quick.title }}" at {{ quick.start }}.
+          Busy periods tomorrow: {{ busy.first.busy | size }}. All three test events are deleted.
