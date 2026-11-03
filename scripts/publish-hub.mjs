@@ -12,10 +12,12 @@
 // doesn't offer the first as an update and refuses the second.
 //
 // A full publish removes items that are no longer in this repo, with their
-// files and page data. Publishing only some items leaves them and lists them.
+// files and page data, so it only runs from main. Publishing only some items
+// leaves them and lists them, and works from any branch, like a dry run.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { ROOT, readJson } from './lib.mjs';
 import { pack } from './pack.mjs';
 import { buildHubData, listingDir } from './hub-data.mjs';
@@ -117,6 +119,13 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const only = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--hub');
   const dist = path.join(ROOT, 'dist', 'hub');
 
+  if (!only.length && !dryRun) {
+    const branch = spawnSync('git', ['branch', '--show-current'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim();
+    if (branch !== 'main') {
+      console.error(`A full publish removes items this branch doesn't have, so it only runs from main (this is ${branch || 'not a branch'}). Switch to main, or name the items: npm run publish:hub -- <id>`);
+      process.exit(1);
+    }
+  }
   if (!fs.existsSync(path.join(hubDir, 'astro.config.mjs'))) {
     console.error(`${hubDir} isn't the tipeline-hub site. Use --hub <dir> or TIPELINE_HUB_DIR.`);
     process.exit(1);

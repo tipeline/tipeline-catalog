@@ -210,6 +210,9 @@ While testing:
 - **Only some items:** `npm run publish:hub -- gmail sheets-rows`.
 - **Running it twice is safe:** an unchanged item keeps its file and date. Only its page
   details (tags, changelog, screenshots) are refreshed, so those need no version bump.
+- **Full publishes run from `main`:** `publish:hub` with no item names refuses to run on any
+  other branch, because it removes items that branch doesn't have. `--dry-run` and named items
+  work from any branch.
 - **Removing an item:** delete it here and run a full `npm run publish:hub`. It removes the
   item's `hub.json` entry, files and page data. Publishing only some items leaves it and lists
   it. A build fails if a collection still lists it, so remove it from `content/collections.yml`
