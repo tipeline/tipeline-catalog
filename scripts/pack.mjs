@@ -3,7 +3,7 @@
 //
 //   <out>/hub.json             the catalog
 //   <out>/plugins/<id>.zip     plugin folder, flat (no enclosing folder)
-//   <out>/tasks/<id>.yml       workflows
+//   <out>/workflows/<id>.yml   workflows
 //   <out>/apps/<id>.yml        apps
 //   <out>/images/<id>.<ext>    optional images
 //
@@ -41,7 +41,7 @@ export async function pack(outDir) {
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
   fs.rmSync(outDir, { recursive: true, force: true });
-  for (const sub of ['plugins', 'tasks', 'apps', 'images']) fs.mkdirSync(path.join(outDir, sub), { recursive: true });
+  for (const sub of ['plugins', 'workflows', 'apps', 'images']) fs.mkdirSync(path.join(outDir, sub), { recursive: true });
 
   const sha256 = (file) => `sha256:${crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`;
   const copyImage = (source, identifier, type) => {
@@ -85,7 +85,7 @@ export async function pack(outDir) {
   for (const { type, file: source } of hubYamlItems()) {
     const identifier = identifierOf(source);
     const doc = readYaml(source);
-    const file = `${type === 'task' ? 'tasks' : 'apps'}/${identifier}.yml`;
+    const file = `${type === 'task' ? 'workflows' : 'apps'}/${identifier}.yml`;
     fs.copyFileSync(source, path.join(outDir, file));
     items.push({
       type,

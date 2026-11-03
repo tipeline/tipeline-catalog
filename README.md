@@ -28,6 +28,7 @@ plugins/<id>/            one plugin per folder; <id> is its hub identifier and i
   examples/*.yml         demo workflows that run every action against a real account — not published
 workflows/<id>.yml       hub workflows   (optional <id>.png next to it)
 apps/<id>.yml            hub apps        (workflows only as { hub: <workflow id> })
+listings/<plugins|workflows|apps>/<id>/   optional hub page extras: listing.yml + screenshots
 scripts/                 check, sync, pack, publish
 ```
 
@@ -172,96 +173,68 @@ tipeline stop && tipeline start
 
 ## Releasing a change
 
-The routine for every change, from your editor to the Drupal hub. Tipeline offers an update
+The routine for every change, from your editor to the live hub. Tipeline offers an update
 only when the version goes up, so every published change needs a bump.
 
 1. **Make the change and bump the version** (by hand):
    - Plugin: `version` in `index.mjs` **and** `package.json`. `check` fails when they differ.
    - Workflow or app: `version:` in the YAML.
+   - Add the release notes to its `listing.yml` (see [Hub listings](#hub-listings)).
 2. **Publish to your local hub:** `npm run publish:local`. It reports **Updated** for bumped
    items, and warns about items that changed without a bump.
 3. **Test it in Tipeline** (by hand): run `tipeline hub check` (or wait for the background
    sync), then click **Update** on the item. For a plugin, restart Core afterwards (see
    above). Run its demo or workflow.
-4. **Upload to the Drupal hub:** `npm run publish:hub` (add `-- --dry-run` to preview). New
-   versions arrive as drafts. See [Publishing to the Drupal hub](#publishing-to-the-drupal-hub).
-5. **Publish the drafts in Drupal** (by hand): under **Content**, publish the new release,
-   and the item too if it's new or its name, description, tags or icon changed. Only then
-   does it appear in the hub's `hub.json` for Tipeline.
+4. **Publish to the hub site's folder:** `npm run publish:hub` (add `-- --dry-run` to preview).
+   Nothing is live yet: it only writes into `../tipeline-hub`.
+5. **Review and go live** (by hand, in `tipeline-hub`): check the changes, then commit them
+   and merge to `main`. Cloudflare builds and deploys the site. See that repo's README.
+
+Desktop auto-updates minor and patch versions, and Core refuses downgrades, so step 5 is the
+safety gate: a bad release reaches people when it's merged, and can only be fixed by
+publishing a higher version.
 
 What's automatic and what isn't:
 
 | By hand | Done by the scripts |
 |---|---|
 | Bumping the version | Checks (`check` runs before every pack) |
-| Testing in Tipeline | Zipping plugins, checksums, copying files and icons |
-| Changelog notes (optional, `--notes`) | Working out what's new, changed or unchanged on each hub |
-| Publishing the drafts in Drupal (the review step) | Uploading the file, name, full description, tags and icon |
-| | On the hub: inputs, outputs, required plugins, credentials and capabilities, read from the file |
+| Release notes in `listing.yml` | Zipping plugins, checksums, copying files, icons and screenshots |
+| Testing in Tipeline | Working out what's new, changed or unchanged on each hub |
+| Commit and merge in `tipeline-hub` (the review step) | Page data: inputs, outputs, required plugins, credentials, capabilities and source, read from the item |
 
 While testing:
 
-- **Changed but not bumped:** both publish commands list it under "Changed but same
-  version" and the Drupal hub isn't sent anything. Bump and run again.
-- **Fixing a draft you haven't published yet:** bump again, or delete that draft release
-  in Drupal and rerun with the same version.
-- **Only some items:** `npm run publish:hub -- gmail sheets-rows`. `--notes` applies to
-  every release in the run, so combine the two when only some items changed.
-- **Running it twice is safe:** what's already on the hub shows as **Unchanged** and isn't
-  sent again.
-- **Moving to hub.tipeline.com:** same routine; change `TIPELINE_HUB_URL` and
-  `TIPELINE_HUB_KEY` (a key made on that site) in `.env`, and drop `TIPELINE_HUB_CA`.
+- **Changed but not bumped:** both publish commands list it and the hub keeps the old file
+  and page. Bump and run again.
+- **Only some items:** `npm run publish:hub -- gmail sheets-rows`.
+- **Running it twice is safe:** an unchanged item keeps its file and date. Only its page
+  details (tags, changelog, screenshots) are refreshed, so those need no version bump.
+- **Removing an item:** delete it here and run a full `npm run publish:hub`. It removes the
+  item's `hub.json` entry, files and page data. Publishing only some items leaves it and lists
+  it. A build fails if a collection still lists it, so remove it from `content/collections.yml`
+  too. People who installed it keep it, but stop getting updates.
 
-## Publishing to the Drupal hub
+## Hub listings
 
-`npm run publish:hub` does for the Drupal hub site (the `tipeline-hub` project,
-hub.tipeline.com) what `publish:local` does for `~/Tipeline/hub`. It packs the repo, asks the
-hub which versions it already has, and uploads the new ones through the hub's publish API
-(the `tipeline_hub_publish` module). **Everything arrives as a draft**: review and publish
-the item and its release in Drupal (**Content**). Drafts don't appear in the hub's
-`hub.json`, so Tipeline doesn't see them until they're published.
+Everything a hub page shows comes from the item itself, except what doesn't belong in its
+release file. That goes in an optional `listings/<plugins|workflows|apps>/<id>/listing.yml`,
+with any screenshots next to it. `check` rejects unknown fields and missing files.
 
-One-time setup:
-
-1. On the hub, enable the module and make a key for your publisher account. The account
-   needs the **Publisher** role and a **Publisher ID** (Edit account; it can't change once
-   set). Without the ID, `hub.json` lists your items with no publisher and your name on
-   item pages isn't a link. The key is shown once; making a new one replaces it.
-   ```bash
-   drush en tipeline_hub_publish
-   drush tipeline-hub:publish-key <your user name>
-   ```
-2. Put the settings in `tipeline-catalog/.env` (gitignored):
-   ```bash
-   TIPELINE_HUB_URL=https://dev.tipeline-hub.drt.localhost
-   TIPELINE_HUB_KEY=thp_…
-   # Only for a local site with its own CA, e.g. Caddy's:
-   # docker exec dresktop-caddy cat /data/caddy/pki/authorities/local/root.crt > ~/.config/caddy-root.crt
-   TIPELINE_HUB_CA=~/.config/caddy-root.crt
-   ```
-
-Then:
-
-```bash
-npm run publish:hub -- --dry-run                 # what would be uploaded
-npm run publish:hub                              # everything new
-npm run publish:hub -- google-sheets sheets-rows # only these
-npm run publish:hub -- --notes "Fixes paging."   # changelog notes for this run's releases
+```yaml
+tags: [email, google]            # workflows also keep the tags in their own YAML
+repo: https://github.com/…       # shown as "Source repository"
+deprecated: Use Gmail 2 instead. # shows a notice on the page
+changelog:                       # newest first; publish:hub warns when a new version has none
+  - version: 1.0.1
+    date: 2026-11-03
+    notes: Fixes paging. Markdown works here.
+screenshots:
+  - file: inbox.png
+    caption: The search results
 ```
 
-How it decides:
-
-- Items are matched on their identifier (folder or file name), the same as in the local hub,
-  so installs, plugin folders and apps' `hub:` references stay the same everywhere. The
-  items belong to the key's account.
-- New item or higher version: uploaded. Same version and file: **Unchanged**. Same version,
-  different file: reported, not uploaded; bump the version. Lower than the hub's: skipped.
-- The item's name, description (the whole Markdown, not just the first paragraph), tags
-  and icon go with each upload. Changes to an item that's already published are saved as a
-  new draft revision, so the published page stays as it is until you publish the draft.
-- The hub refuses a plugin whose group another item on the hub already uses, and anything
-  its release form would refuse (the version inside the file must match, and so on). The
-  messages are printed under **Failed**.
+Home page text and collections live in `tipeline-hub`, not here.
 
 ## Adding a plugin
 
@@ -417,11 +390,11 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 |---|---|
 | `npm run check` | Plugins load the way Core loads them; exports are complete; versions agree; params build into Core's schema; docs examples and every plugin step in a workflow pass that schema; apps only use hub workflows. |
 | `npm run check -- --cli` | Also runs `tipeline workflow validate` on every YAML (core steps, variables). Core must be running. |
-| `npm test` | Plugin unit tests. |
+| `npm test` | Plugin and publishing unit tests. |
 | `npm run sync [-- <id> ...]` | Copies plugins into `~/Tipeline/plugins/<id>`. |
 | `npm run pack` | Builds `dist/hub/` (hub.json, plugin zips, workflows, apps, images) with sha256 checksums. |
 | `npm run publish:local` | Packs and merges into `~/Tipeline/hub`. `node scripts/publish.mjs --hub <dir> [--dry-run]` for another folder or a preview. |
-| `npm run publish:hub [-- <id> ...]` | Packs and uploads new versions to the Drupal hub as drafts. `--dry-run`, `--notes "<markdown>"`, `--hub <url>`. See [Publishing to the Drupal hub](#publishing-to-the-drupal-hub). |
+| `npm run publish:hub [-- <id> ...]` | Packs and writes new versions and page data into `../tipeline-hub`. `--dry-run`, `--hub <dir>`, or `TIPELINE_HUB_DIR`. Nothing goes live until it's merged there. |
 
 ## Troubleshooting
 
@@ -431,10 +404,6 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 | "Group conflict" on the Plugins page | Another plugin already uses that group, maybe an older copy in a different folder. Remove one or rename its group. |
 | Changed code doesn't take effect | Core still has the old module loaded: `tipeline stop && tipeline start`. |
 | `Must be a valid template string` | A number/boolean/choice param uses brackets or filters. Use one dotted path, e.g. `{{ list.first.id }}`. |
-| `publish:hub`: `ENOENT … caddy-root.crt` or "unable to get local issuer certificate" | The local site's CA isn't saved where `TIPELINE_HUB_CA` points. Save it: `docker exec dresktop-caddy cat /data/caddy/pki/authorities/local/root.crt > ~/.config/caddy-root.crt` |
-| `publish:hub`: 403 Forbidden | Wrong or revoked `TIPELINE_HUB_KEY`, or the account lacks the Publisher role. Make a new key with `drush tipeline-hub:publish-key <user>`. |
-| `publish:hub`: "The group … is already used by …" | Another item on the hub has that plugin group (e.g. the dummy "Drupal" item on the local site). Remove it, or rename your plugin's group. |
-| PHP changes to the hub module don't take effect | The site's opcache rechecks files every 60 seconds; wait a minute. |
 | `Global variable "…" does not exist` | Only where a step writes a global without `onError: continue`. Create the global, or add it. |
 | A template comes out with empty placeholders | The placeholders were typed in a workflow param without `{% raw %}`. |
 | Google `403 … has not been used in project` | Enable that API in the Cloud Console project. |

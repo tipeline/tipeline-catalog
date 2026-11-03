@@ -6,7 +6,7 @@
   "description": "Source of the plugins, workflows and apps published to the Tipeline hub.",
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test \"plugins/*/test/*.test.mjs\"",
+    "test": "node --test \"plugins/*/test/*.test.mjs\" \"test/*.test.mjs\"",
     "sync": "node scripts/sync.mjs",
     "pack": "node scripts/pack.mjs",
     "publish:local": "node scripts/publish.mjs --hub ~/Tipeline/hub",

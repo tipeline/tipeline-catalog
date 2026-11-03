@@ -18,7 +18,8 @@ Related folders on this machine (all under `/Users/josedaniel/Bananacore/Project
 | Folder | What it is |
 |---|---|
 | `tipeline/` | The product monorepo: Core engine, CLI, Desktop (Electron + Vue), Server, docs, shared packages. Has its own CLAUDE.md. Plugin loading, hub installs and validation live there. |
-| `tipeline-hub/` | A **separate** project: the Drupal site for hub.tipeline.com. Not this repo, hence the name `tipeline-catalog`. |
+| `tipeline-hub/` | A **separate** project: the static Astro site for hub.tipeline.com, on Cloudflare. `publish:hub` writes into it. |
+| `tipeline-hub-drupal/` | The earlier Drupal version of the hub, shelved. Don't publish to it. |
 | `tipeline-catalog/` | This repo. |
 
 User-side folders: `~/Tipeline/plugins/` (where Core loads plugins), `~/Tipeline/hub/` (the
@@ -41,7 +42,7 @@ as `{{ _env.NAME }}`), `~/Tipeline/.database/tipeline.db` (SQLite, the user's re
 - Hub content goes **in this repo**, not in `tipeline/examples/`. Every new plugin gets
   published to the local hub (`npm run publish:local`), not just synced.
 - The UI says "workflow"; Core code and some CLI/YAML names still say "task" (hub item type
-  `task`, folder `tasks/`). The assistant is "Assistant" in the UI, "agent" in code.
+  `task`; Core needs that value, though hub files are in `workflows/`). The assistant is "Assistant" in the UI, "agent" in code.
 
 ## How Tipeline runs a plugin (facts from the tipeline repo)
 
@@ -352,7 +353,7 @@ covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
 | `npm run sync [-- <id>…]` | Copy plugins into `~/Tipeline/plugins/`. |
 | `npm run pack` | Build `dist/hub/`. |
 | `npm run publish:local` | Pack + merge into `~/Tipeline/hub`. `--dry-run` via `node scripts/publish.mjs --hub <dir> --dry-run`. |
-| `npm run publish:hub [-- <id>…]` | Pack + upload new versions to the Drupal hub as drafts (`TIPELINE_HUB_URL`, `TIPELINE_HUB_KEY`, optional `TIPELINE_HUB_CA` in `.env`). Only after the user has tested locally; it's outward-facing, so confirm first. |
+| `npm run publish:hub [-- <id>…]` | Pack + write new versions and page data into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Only after the user has tested the items. |
 
 `scripts/lib.mjs` holds the shared paths and loaders; `check.mjs` also validates each
 plugin's docs examples and every plugin step in every YAML against that action's schema.
@@ -387,14 +388,5 @@ plugin's docs examples and every plugin step in every YAML against that action's
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
-- Publishing to the Drupal hub: `npm run publish:hub` talks to the `tipeline_hub_publish`
-  module in `tipeline-hub` (`GET /api/publish/items`, `POST /api/publish`, key from
-  `drush tipeline-hub:publish-key <user>`). Uploads are drafts, matched on the catalog
-  identifier. The user publishes to the local site (dev.tipeline-hub.drt.localhost, Caddy
-  CA) as account `tipeline` since 2026-10-26; the routine is in README → Releasing a change.
-  That account has no Publisher ID yet (the dummy `dummy-tipeline` holds `tipeline`). The
-  dummy "Drupal" item owns group `drupal`, so our `drupal` plugin is refused until the
-  dummy content is removed. The module is on `tipeline-hub`'s `dev` (pushed), but isn't
-  in the hub recipe yet.
 - Triggers (n8n's "on new email" style) don't exist in Tipeline; only schedules. Decide
   before building trigger-like workflows.

@@ -28,6 +28,7 @@ import {
   loadSchemas,
   imageFor,
 } from './lib.mjs';
+import { listingProblems } from './hub-data.mjs';
 
 const PARAM_TYPES = ['string', 'number', 'boolean', 'date', 'html', 'variable'];
 const RETURN_TYPES = ['any', 'string', 'number', 'boolean', 'object', 'array', 'date'];
@@ -89,7 +90,7 @@ for (const dir of pluginDirs()) {
   if (definition.image && !/^https?:\/\//.test(definition.image) && !fs.existsSync(path.join(dir, definition.image))) {
     error(where, `image "${definition.image}" not found in the plugin folder`);
   }
-  // Core (AssetService, the local hub) and the Drupal hub only take these; an SVG would show nothing.
+  // Core (AssetService, the local hub) only takes these; an SVG would show nothing.
   const image = definition.image ?? imageFor('plugin', dir);
   if (image && !/^https?:\/\//.test(image) && !/\.(png|jpe?g|webp)$/i.test(image)) {
     error(where, `image "${path.basename(image)}" must be PNG, JPEG or WebP`);
@@ -242,6 +243,26 @@ for (const item of [...hubYamlItems(), ...exampleYamlItems()]) {
     }
   }
   checkSteps(where, doc);
+}
+
+// ---------------------------------------------------------------------------
+// Hub listings
+// ---------------------------------------------------------------------------
+
+const listed = [
+  ...pluginDirs().map((dir) => ['plugin', path.basename(dir)]),
+  ...hubYamlItems().map(({ type, file }) => [type, identifierOf(file)]),
+];
+for (const [type, identifier] of listed) {
+  for (const problem of listingProblems(type, identifier)) error(`listing ${identifier}`, problem);
+}
+for (const [folder, type] of [['plugins', 'plugin'], ['workflows', 'task'], ['apps', 'app']]) {
+  const dir = path.join(ROOT, 'listings', folder);
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!name.startsWith('.') && !listed.some(([t, id]) => t === type && id === name)) {
+      error(`listings/${folder}/${name}`, 'no item with this identifier');
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
