@@ -1,10 +1,12 @@
 # Tipeline catalog
 
-The source of the plugins, workflows and apps published to the Tipeline hub. Build and test
-items here, then publish them; people get them from the hub, which carries each item's
-readable source, so this repo can stay private.
+The source of the plugins, workflows and apps published to the [Tipeline](https://github.com/tipeline/tipeline)
+hub: integrations for Google, Microsoft 365, Slack, GitHub, Notion, Stripe and more. Items
+are built and tested here, then published to the hub, where people install them from inside
+Tipeline. Licensed under [Apache 2.0](LICENSE).
 
 - [What's in here](#whats-in-here)
+- [Status](#status)
 - [Setup](#setup)
 - [Getting a plugin into Tipeline](#getting-a-plugin-into-tipeline)
 - [Testing a plugin](#testing-a-plugin)
@@ -16,6 +18,9 @@ readable source, so this repo can stay private.
 - [Conventions](#conventions)
 - [Commands](#commands)
 - [Troubleshooting](#troubleshooting)
+- [Publishing and trust](#publishing-and-trust)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## What's in here
 
@@ -62,9 +67,23 @@ Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-f
 `slack-send-message`, `telegram-send-message`, `github-open-issues`, `notion-database-rows`,
 `airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`.
 
+## Status
+
+Every plugin passes its unit tests, which check the requests it builds against a fake
+`fetch`. **None of them has been run against the real service yet**, so expect fixes as
+each one gets its first real run. Plugins move to this list once their demo
+(`examples/<id>-demo.yml`) has passed against a real account:
+
+| Ran against the real service | Unit-tested only |
+|---|---|
+| none yet | all 22 plugins |
+
+If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
+lot.
+
 ## Setup
 
-1. Clone this repo next to the tipeline monorepo, so `../tipeline` exists. The checks use
+1. Clone this repo next to the [tipeline](https://github.com/tipeline/tipeline) monorepo, so `../tipeline` exists. The checks use
    its `packages/schemas` to validate the same way Core does. Build it once there with
    `npm run build`. If it lives somewhere else, set `TIPELINE_REPO=/path/to/tipeline`.
 2. `npm install` here.
@@ -89,7 +108,7 @@ Core loads plugins from `~/Tipeline/plugins/<folder>`. There are two ways to get
 2. Install it:
    - Desktop: **Hub → your hub → Plugins → Install**.
    - Terminal: `tipeline hub install plugin <hubId> <id>`, e.g.
-     `tipeline hub install plugin c2Rpuw4gyICRTL5J57_Lw google-docs`. Get the hub ID from
+     `tipeline hub install plugin <hubId> google-docs`. Get the hub ID from
      `tipeline hub list`.
 
    This unpacks the zip into `~/Tipeline/plugins/<id>`, replacing whatever was there, and
@@ -173,7 +192,8 @@ tipeline stop && tipeline start
 
 ## Releasing a change
 
-The routine for every change, from your editor to the live hub. Tipeline offers an update
+The maintainer's routine for every change, from the editor to the live hub. Contributors
+only need step 1; see [Publishing and trust](#publishing-and-trust). Tipeline offers an update
 only when the version goes up, so every published change needs a bump.
 
 1. **Make the change and bump the version** (by hand):
@@ -416,3 +436,34 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 | Slack `not_in_channel` | Invite the bot to the channel: `/invite @yourbot`. |
 | Notion `object_not_found` / "share the database with your integration" | In Notion, ••• → Connections → add your integration on the page or database. |
 | Telegram `chat not found` | The person hasn't pressed Start in your bot yet, or the chat id is wrong; check `getUpdates`. |
+
+## Publishing and trust
+
+Plugins run on your computer with the tokens you give them, so here's how code gets from
+this repo to your machine:
+
+- **Only the maintainer publishes to the hub.** A merged pull request publishes nothing.
+  Each release is tested in Tipeline and then published by hand (see
+  [Releasing a change](#releasing-a-change)).
+- **What you install is what's here.** Plugins aren't bundled or minified. Each hub page
+  shows the item's source, and the hub checks every download against the sha256 checksum
+  in its catalog.
+- **New plugins start turned off.** Tipeline won't run a plugin until you turn it on under
+  **Plugins**, so you can read it first.
+- **Plugins don't sign in or look for secrets.** Each action takes its credential as a
+  param, and the workflow decides where it comes from (`api.auth`, or `~/Tipeline/.env`).
+  A plugin only calls its own service's API.
+
+Found a security problem? Report it privately via **Security → Report a vulnerability** on
+GitHub, not in a public issue.
+
+## Contributing
+
+Bug reports from real runs, fixes and new integrations are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md): pull requests go against `dev`, and contributors sign the
+same CLA as Tipeline.
+
+## License
+
+[Apache License 2.0](LICENSE). Service logos belong to their owners, and the Tipeline name
+and logo are trademarks; see [NOTICE](NOTICE).

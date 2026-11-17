@@ -3,6 +3,8 @@
 //   npm run check            static checks (no Tipeline needed)
 //   npm run check -- --cli   also asks the running Core to validate each YAML
 //                            (`tipeline workflow validate`), for core steps
+//   npm run check -- --strict  warnings fail the run too (CI uses this, so a
+//                            missing @tipeline/schemas build can't pass quietly)
 //
 // Plugins: the folder loads the way Core's PluginLoader loads it, the export
 // has what the builder needs, versions agree, and each action's params build
@@ -287,4 +289,5 @@ for (const line of errors) console.log(`  error  ${line}`);
 const plugins = pluginGroups.size;
 const yamls = hubYamlItems().length + exampleYamlItems().length;
 console.log(`\n${plugins} plugins, ${yamls} workflows/apps/examples: ${errors.length} errors, ${warnings.length} warnings`);
-process.exit(errors.length ? 1 : 0);
+const strict = process.argv.includes('--strict');
+process.exit(errors.length || (strict && warnings.length) ? 1 : 0);

@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "description": "Source of the plugins, workflows and apps published to the Tipeline hub.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tipeline/tipeline-catalog.git"
+  },
   "scripts": {
     "check": "node scripts/check.mjs",
     "test": "node --test \"plugins/*/test/*.test.mjs\" \"test/*.test.mjs\"",

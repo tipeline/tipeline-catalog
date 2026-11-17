@@ -3,3 +3,4 @@ dist/
 .env
 .DS_Store
 plugins/*/examples/downloads/
+CLAUDE.local.md

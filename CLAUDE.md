@@ -2,43 +2,42 @@
 
 Context for Claude Code sessions in this repo. Read README.md too: it has the commands,
 install/test steps and conventions in full. This file adds what a session needs to work
-here without the history.
+here without the history. The maintainer's machine-specific notes live in
+`CLAUDE.local.md` (gitignored); contributors can keep their own there.
 
 ## What this repo is
 
-The private source of everything published to the **Tipeline hub**: plugins, workflows and
-apps. The owner (the user) builds and tests items here, then publishes them; people install
-them from the hub, which carries each item's readable source, so no public repo is needed.
+The source of everything published to the **Tipeline hub**: plugins, workflows and apps.
+Items are built and tested here; only the maintainer publishes them, and people install them
+from the hub, which carries each item's readable source. The repo is public (Apache 2.0,
+contributions under the Tipeline CLA; see CONTRIBUTING.md).
 The goal is a large catalog of integration plugins in the style of n8n's integrations
 (Google first, then Slack, Notion, Airtable, GitHub, HubSpot, etc.), plus workflows and
 apps that use them.
 
-Related folders on this machine (all under `/Users/josedaniel/Bananacore/Projects/Tipeline/`):
+Sibling folders the scripts expect next to this repo (`../<name>`):
 
 | Folder | What it is |
 |---|---|
-| `tipeline/` | The product monorepo: Core engine, CLI, Desktop (Electron + Vue), Server, docs, shared packages. Has its own CLAUDE.md. Plugin loading, hub installs and validation live there. |
-| `tipeline-hub/` | A **separate** project: the static Astro site for hub.tipeline.com, on Cloudflare. `publish:hub` writes into it. |
-| `tipeline-hub-drupal/` | The earlier Drupal version of the hub, shelved. Don't publish to it. |
+| `tipeline/` | The product monorepo (public): Core engine, CLI, Desktop (Electron + Vue), Server, docs, shared packages. Has its own CLAUDE.md. Plugin loading, hub installs and validation live there. `check` needs its `packages/schemas` built (or `TIPELINE_REPO`). |
+| `tipeline-hub/` | A **separate, private** project: the static Astro site for hub.tipeline.com, on Cloudflare. `publish:hub` writes into it; maintainer only. |
 | `tipeline-catalog/` | This repo. |
 
-User-side folders: `~/Tipeline/plugins/` (where Core loads plugins), `~/Tipeline/hub/` (the
-local_folder hub "Jose's Hub", id `c2Rpuw4gyICRTL5J57_Lw`), `~/Tipeline/.env` (env vars read
-as `{{ _env.NAME }}`), `~/Tipeline/.database/tipeline.db` (SQLite, the user's real data).
+User-side folders: `~/Tipeline/plugins/` (where Core loads plugins), `~/Tipeline/hub/` (a
+local_folder hub that `publish:local` writes to), `~/Tipeline/.env` (env vars read as
+`{{ _env.NAME }}`), `~/Tipeline/.database/tipeline.db` (SQLite, the user's real data).
 
-## Working with the user
+## Working here
 
 - **Never commit unless asked.** Making a branch and implementing is not a commit. Show the
-  work first.
+  work first. Branch off `dev`; pull requests go against `dev`.
 - **Confirm before destructive or outward-facing steps.** Deleting files, overwriting
   things in `~/Tipeline/`, editing the database, or pushing. Back up first (`sqlite3 …
   ".backup …"`, copy the folder) and say where the backup is.
-- **Prefers full consistency over cosmetic fixes.** When a naming or convention mismatch
-  shows up, fix it everywhere it matters, not only where it's visible.
-- **Explain dev tooling plainly before building it**, especially anything billed or
-  long-running (evals, paid API scripts), and get a separate yes.
-- **Wants things they can test.** Prioritize integrations they have accounts for; say
-  plainly what was only unit-tested and what ran against the real service.
+- **Say plainly what was only unit-tested** and what ran against the real service. Update
+  README "Status" when a demo passes against a real account.
+- **Never put real credentials, account ids or personal data in the repo.** It's public.
+  Demos and workflows read secrets and test targets from `~/Tipeline/.env`.
 - Hub content goes **in this repo**, not in `tipeline/examples/`. Every new plugin gets
   published to the local hub (`npm run publish:local`), not just synced.
 - The UI says "workflow"; Core code and some CLI/YAML names still say "task" (hub item type
@@ -280,11 +279,10 @@ export default {
 
 ## Integration roadmap
 
-**All 12 rows below are built (2026-10-26), unit-tested only.** The user has accounts for
-all of them and asked for everything at once; the next job is running each demo against the
-real service and fixing what breaks. Kept for the gotchas and as the model for the next
-batch: build the easiest to set up and test first, ask which accounts the user has, and
-check the provider's current API docs first (these APIs change: versions, deprecations).
+**All 12 rows below are built, unit-tested only** (README "Status" tracks which have run
+against the real service). The next job is running each demo against the real service and
+fixing what breaks. Kept for the gotchas and as the model for the next batch: build the
+easiest to set up and test first, ask which accounts the user has, and check the provider's current API docs first (these APIs change: versions, deprecations).
 
 API versions targeted: GitHub `2026-03-10`, Notion `2026-03-11` (data sources + Markdown
 endpoints), HubSpot date-versioned paths `/crm/objects/2026-09/…`, Jira enhanced search
@@ -331,7 +329,7 @@ Credentials for these: plugins take the secret as a plain param. Workflows read 
 `~/Tipeline/.env` (`{{ _env.SLACK_BOT_TOKEN }}`, `TELEGRAM_BOT_TOKEN`, `GITHUB_TOKEN`,
 `NOTION_TOKEN`, `AIRTABLE_TOKEN`, `TRELLO_API_KEY` + `TRELLO_TOKEN`, `JIRA_SITE_URL` +
 `JIRA_EMAIL` + `JIRA_API_TOKEN`, `HUBSPOT_TOKEN`, `STRIPE_SECRET_KEY`, `TWILIO_ACCOUNT_SID` +
-`TWILIO_AUTH_TOKEN`), confirmed with the user. Added while building: `TELEGRAM_CHAT_ID`,
+`TWILIO_AUTH_TOKEN`). Added while building: `TELEGRAM_CHAT_ID`,
 `DISCORD_WEBHOOK_URL`, `DISCORD_BOT_TOKEN`, `TWILIO_FROM`, `MICROSOFT_CLIENT_ID` +
 `MICROSOFT_CLIENT_SECRET`, and demo-only test targets (listed in the README).
 
@@ -348,38 +346,24 @@ covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
 
 | | |
 |---|---|
-| `npm run check [-- --cli]` | Static validation using `../tipeline/packages/schemas/dist` (override with `TIPELINE_REPO`); `--cli` adds `tipeline workflow validate` per YAML. Run before handing work back. |
+| `npm run check [-- --cli] [-- --strict]` | Static validation using `../tipeline/packages/schemas/dist` (override with `TIPELINE_REPO`); `--cli` adds `tipeline workflow validate` per YAML (needs a running Core); `--strict` fails on warnings (CI uses it). Run before handing work back. |
 | `npm test` | Unit tests. |
 | `npm run sync [-- <id>…]` | Copy plugins into `~/Tipeline/plugins/`. |
 | `npm run pack` | Build `dist/hub/`. |
 | `npm run publish:local` | Pack + merge into `~/Tipeline/hub`. `--dry-run` via `node scripts/publish.mjs --hub <dir> --dry-run`. |
-| `npm run publish:hub [-- <id>…]` | Pack + write new versions and page data into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Only after the user has tested the items. |
+| `npm run publish:hub [-- <id>…]` | Pack + write new versions and page data into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs the private `tipeline-hub` repo), and only after the items were tested in Tipeline. |
 
 `scripts/lib.mjs` holds the shared paths and loaders; `check.mjs` also validates each
 plugin's docs examples and every plugin step in every YAML against that action's schema.
 
-## Status (2026-10-26)
+## Status
 
-- Plugins: `drupal` 1.0.6, `gmail`, `google-calendar`, `google-docs`, `google-drive`,
-  `google-sheets` (all 1.0.1), and at 1.0.0 the whole roadmap: `telegram`, `slack`,
-  `discord`, `github`, `notion`, `airtable`, `trello`, `jira`, `hubspot`, `stripe`, `twilio`,
-  `outlook`, `outlook-calendar`, `onedrive`, `excel`, `teams`. All have logos.
-- Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`,
-  `drive-folder-files`, `docs-from-template`, `docs-document-text`, `outlook-unread-emails`,
-  `excel-rows`, `slack-send-message`, `telegram-send-message`, `github-open-issues`,
-  `notion-database-rows`, `airtable-records`, `jira-issues`, `hubspot-contacts`,
-  `stripe-payments`. No apps yet.
-- All 188 unit tests pass; `check --cli` passes with 0 errors, 0 warnings. Everything is
-  published to `~/Tipeline/hub` and synced into `~/Tipeline/plugins` (new plugins start
-  turned off).
-- **No plugin has run against a real account yet**, Google included. `~/Tipeline/.env`
-  has none of the credentials. Expect fixes from the first real runs.
-- The Google and Drupal plugins are committed; the 16 new plugins and 10 workflows aren't.
-- The user's older custom Google Docs plugin (charts, used by their Lighthouse workflows)
-  was renamed on this machine to `~/Tipeline/plugins/google-docs-custom`, group
-  `googledocscustom`, so the new `google-docs` could take the `googledocs` name. Its
-  source in `tipeline/examples/plugins/google-docs/` still says `googledocs`; renaming it
-  there is pending (needs its own branch in the tipeline repo).
+- 22 plugins (versions in each `index.mjs`) and 16 hub workflows, listed in README.md. No
+  apps yet.
+- All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
+  `npm test` against tipeline `main` on every push and pull request.
+- **No plugin has run against a real account yet**, Google included. Expect fixes from the
+  first real runs. README "Status" is the record of which ones have.
 
 ## Open follow-ups
 
