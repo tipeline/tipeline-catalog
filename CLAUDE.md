@@ -135,6 +135,12 @@ local_folder hub that `publish:local` writes to), `~/Tipeline/.env` (env vars re
   with `workflows/<id>.png` as the hub image (the logo of the plugin it uses).
   Apps in `apps/<id>.yml`. Demo workflows in `plugins/*/examples/` are never published.
 - Bump versions for every published change; `publish` warns about changes without a bump.
+- **Branches and releases:** `dev` is where items are built and tested (`publish:local`);
+  `main` is production, the only branch a full `publish:hub` runs from. Every item lives on
+  both; `hub-release.json` lists what goes to hub.tipeline.com (`plugins`, `workflows`,
+  `apps`), and a full publish removes everything else from the hub. Never add an item to it
+  that the user hasn't tested in Tipeline; `check` makes sure released workflows' plugins and
+  apps' workflows are released too.
 
 ## Creating a plugin
 
@@ -351,15 +357,15 @@ covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
 | `npm run sync [-- <id>…]` | Copy plugins into `~/Tipeline/plugins/`. |
 | `npm run pack` | Build `dist/hub/`. |
 | `npm run publish:local` | Pack + merge into `~/Tipeline/hub`. `--dry-run` via `node scripts/publish.mjs --hub <dir> --dry-run`. |
-| `npm run publish:hub [-- <id>…]` | Pack + write new versions and page data into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs the private `tipeline-hub` repo), and only after the items were tested in Tipeline. |
+| `npm run publish:hub [-- <id>…]` | Pack + write the items on `hub-release.json` (new versions and page data) into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs the private `tipeline-hub` repo), and only after the items were tested in Tipeline. |
 
-`scripts/lib.mjs` holds the shared paths and loaders; `check.mjs` also validates each
+`scripts/lib.mjs` holds the shared paths and loaders; `scripts/release.mjs` reads and checks `hub-release.json`; `check.mjs` also validates each
 plugin's docs examples and every plugin step in every YAML against that action's schema.
 
 ## Status
 
 - 22 plugins (versions in each `index.mjs`) and 16 hub workflows, listed in README.md. No
-  apps yet.
+  apps yet. `hub-release.json` is empty: nothing is released to hub.tipeline.com yet.
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **No plugin has run against a real account yet**, Google included. Expect fixes from the

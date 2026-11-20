@@ -11,9 +11,11 @@
 // version, or an older one, is reported and the hub keeps what it has: Core
 // doesn't offer the first as an update and refuses the second.
 //
-// A full publish removes items that are no longer in this repo, with their
+// Only items on the release list (hub-release.json, see scripts/release.mjs)
+// are published. A full publish removes everything else from the hub, with its
 // files and page data, so it only runs from main. Publishing only some items
-// leaves them and lists them, and works from any branch, like a dry run.
+// leaves the rest and lists them, and works from any branch; naming an item
+// that isn't on the release list is refused.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { ROOT, readJson } from './lib.mjs';
 import { pack } from './pack.mjs';
 import { buildHubData, listingDir } from './hub-data.mjs';
+import { readRelease, releasedCatalog } from './release.mjs';
 
 const compareVersions = (a, b) => {
   const parts = (v) => String(v).split('.').map(Number);
@@ -131,9 +134,15 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     process.exit(1);
   }
   try {
-    const catalog = await pack(dist);
-    const unknown = only.filter((id) => !catalog.items.some((i) => i.identifier === id));
+    const release = readRelease();
+    const packed = await pack(dist);
+    const unknown = only.filter((id) => !packed.items.some((i) => i.identifier === id));
     if (unknown.length) throw new Error(`Not in this repo: ${unknown.join(', ')}`);
+    const catalog = releasedCatalog(packed, release);
+    const unreleased = only.filter((id) => !catalog.items.some((i) => i.identifier === id));
+    if (unreleased.length) {
+      throw new Error(`Not on the release list: ${unreleased.join(', ')}. Add them to hub-release.json (on main, after testing them) to publish them.`);
+    }
     const records = await buildHubData(catalog);
     const report = publishToHub({ catalog, records, dist, hubDir, only, dryRun });
     const section = (title, lines) => lines.length && console.log(`${title}\n${lines.map((l) => `  ${l}`).join('\n')}`);
@@ -143,8 +152,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     section('Changed but same version — the hub keeps the old file; bump their version', report.notBumped);
     section('Older than the hub — skipped', report.older);
     section('New version without changelog notes — add them in listings/', report.noNotes);
-    section('Removed — no longer in this repo', report.removed);
-    section('On the hub but not in this repo — left alone; a full publish removes them', report.onlyOnHub);
+    section('Removed — not in this repo or not in hub-release.json', report.removed);
+    section('On the hub but not released here — left alone; a full publish removes them', report.onlyOnHub);
+    const held = packed.items.length - catalog.items.length;
+    if (held) console.log(`${held} item(s) in this repo aren't in hub-release.json and weren't published.`);
     console.log(dryRun ? `\nDry run: nothing written to ${hubDir}` : `\nWritten to ${hubDir}. Review it there, then commit and merge to go live.`);
   } catch (err) {
     console.error(err.message);

@@ -72,7 +72,9 @@ publish anything: the maintainer tests each release and publishes it to the hub.
 
 ## Branches
 
-**Open your pull request against `dev`, not `main`.** `main` matches what's on the hub. Name
+**Open your pull request against `dev`, not `main`.** `main` is what the hub is published from,
+and `hub-release.json` lists which items are on it; the maintainer adds items there after
+testing them, so leave it alone in your pull request. Name
 your branch by the kind of change: `feat/…`, `fix/…`, `docs/…` or `chore/…`.
 
 ## Security
