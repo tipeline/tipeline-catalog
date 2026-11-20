@@ -1,4 +1,4 @@
-// Copies plugins into ~/Tipeline/plugins/<folder> so the local Core loads them.
+// Copies plugins into ~/.tipeline/plugins/<folder> so the local Core loads them.
 //
 //   npm run sync                  every plugin
 //   npm run sync -- gmail drupal  only these
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pluginDirs, PLUGIN_EXCLUDES } from './lib.mjs';
 
-const PLUGINS_DIR = path.join(os.homedir(), 'Tipeline', 'plugins');
+const PLUGINS_DIR = path.join(os.homedir(), '.tipeline', 'plugins');
 const only = process.argv.slice(2);
 
 function copyTree(from, to) {
