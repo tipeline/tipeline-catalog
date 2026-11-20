@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.0
 name: 'Calendar: Events between two dates in Google Calendar'
 description: |
   Events in your Google Calendar between two dates, such as today, this week or a given

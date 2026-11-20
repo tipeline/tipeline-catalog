@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.0
 name: 'Docs: New document from a Google Docs template'
 description: |
   Makes a new Google Doc from a template document by filling in its {{ placeholders }},

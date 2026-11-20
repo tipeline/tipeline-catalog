@@ -363,7 +363,7 @@ export default {
   name: 'Gmail',
   description: 'Sends, replies to, searches, reads, labels and trashes Gmail messages, and saves attachments.',
   author: 'Tipeline',
-  version: '1.0.1',
+  version: '1.0.0',
   image: 'image.png',
 
   actions: {
