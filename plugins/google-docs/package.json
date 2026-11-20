@@ -1,6 +1,6 @@
 {
   "name": "tipeline-plugin-google-docs",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Google Docs documents, templates and exports (Docs API v1 + Drive API v3) for Tipeline.",

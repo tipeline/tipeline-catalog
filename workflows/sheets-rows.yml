@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.0
 name: 'Sheets: Rows from a Google Sheet'
 description: |
   Reads the rows of one tab of a Google Sheet, using its first row as column names.

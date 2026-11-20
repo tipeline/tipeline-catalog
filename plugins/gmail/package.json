@@ -1,6 +1,6 @@
 {
   "name": "tipeline-plugin-gmail",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Gmail messages, labels and attachments (Gmail API v1) for Tipeline.",

@@ -226,7 +226,7 @@ export default {
   description:
     'Reads, finds, appends, and updates rows in Google Sheets, and creates spreadsheets and tabs.',
   author: 'Tipeline',
-  version: '1.0.1',
+  version: '1.0.0',
   image: 'image.png',
 
   actions: {
