@@ -13,6 +13,9 @@
 // Workflows/apps/examples: required fields, steps use a core action or a
 // catalog plugin action, plugin step params pass that action's schema, and
 // apps only use workflows that are on the hub.
+//
+// Release list: hub-release.json names items that exist, and a released
+// workflow or app doesn't need a plugin or workflow that isn't released.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -31,6 +34,7 @@ import {
   imageFor,
 } from './lib.mjs';
 import { listingProblems } from './hub-data.mjs';
+import { readRelease, releaseProblems, releaseKey } from './release.mjs';
 
 const PARAM_TYPES = ['string', 'number', 'boolean', 'date', 'html', 'variable'];
 const RETURN_TYPES = ['any', 'string', 'number', 'boolean', 'object', 'array', 'date'];
@@ -158,7 +162,7 @@ for (const dir of pluginDirs()) {
     if (!actionNames.includes(name)) error(where, `cacheable lists "${name}", which is not an action`);
   }
 
-  pluginGroups.set(group, { where, actions: new Set(actionNames), schemas: actionSchemas });
+  pluginGroups.set(group, { where, identifier: path.basename(dir), actions: new Set(actionNames), schemas: actionSchemas });
 }
 
 // ---------------------------------------------------------------------------
@@ -176,11 +180,14 @@ function collectSteps(node, out = []) {
   return out;
 }
 
+/** Checks a workflow's steps; returns the identifiers of the catalog plugins it uses. */
 function checkSteps(where, doc) {
+  const used = new Set();
   for (const step of collectSteps(doc.pipeline?.actions ?? [])) {
     const at = `${where} ${step.group}.${step.name}`;
     const plugin = pluginGroups.get(step.group);
     if (plugin) {
+      used.add(plugin.identifier);
       if (!plugin.actions.has(step.name)) {
         error(at, `the ${step.group} plugin has no "${step.name}" action`);
         continue;
@@ -196,10 +203,13 @@ function checkSteps(where, doc) {
       else if (!coreActions[step.group].includes(step.name)) error(at, `core group "${step.group}" has no "${step.name}" action`);
     }
   }
+  return [...used];
 }
 
 const hubTaskIds = new Set(hubYamlItems().filter((i) => i.type === 'task').map((i) => identifierOf(i.file)));
 const seenIds = new Map();
+/** releaseKey(type, id) → { plugins, workflows } a hub item needs, for the release check. */
+const needs = new Map();
 
 for (const item of [...hubYamlItems(), ...exampleYamlItems()]) {
   const where = rel(item.file);
@@ -225,6 +235,9 @@ for (const item of [...hubYamlItems(), ...exampleYamlItems()]) {
   }
 
   if (item.type === 'app') {
+    needs.set(releaseKey('app', identifierOf(item.file)), {
+      workflows: Object.values(doc.workflows ?? {}).map((ref) => ref?.hub).filter((id) => typeof id === 'string'),
+    });
     for (const [alias, ref] of Object.entries(doc.workflows ?? {})) {
       if (ref && typeof ref === 'object' && typeof ref.hub === 'string') {
         if (!hubTaskIds.has(ref.hub)) error(where, `workflow "${alias}" uses hub workflow "${ref.hub}", which is not in workflows/`);
@@ -244,7 +257,8 @@ for (const item of [...hubYamlItems(), ...exampleYamlItems()]) {
       }
     }
   }
-  checkSteps(where, doc);
+  const plugins = checkSteps(where, doc);
+  if (item.type === 'task') needs.set(releaseKey('task', identifierOf(item.file)), { plugins });
 }
 
 // ---------------------------------------------------------------------------
@@ -265,6 +279,21 @@ for (const [folder, type] of [['plugins', 'plugin'], ['workflows', 'task'], ['ap
       error(`listings/${folder}/${name}`, 'no item with this identifier');
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Release list (hub-release.json)
+// ---------------------------------------------------------------------------
+
+try {
+  const release = readRelease();
+  const items = [
+    ...pluginDirs().map((dir) => ({ type: 'plugin', identifier: path.basename(dir) })),
+    ...hubYamlItems().map(({ type, file }) => ({ type, identifier: identifierOf(file) })),
+  ];
+  for (const problem of releaseProblems(release, items, needs)) error('hub-release.json', problem);
+} catch (err) {
+  error('hub-release.json', err.message);
 }
 
 // ---------------------------------------------------------------------------

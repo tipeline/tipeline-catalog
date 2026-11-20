@@ -34,6 +34,7 @@ plugins/<id>/            one plugin per folder; <id> is its hub identifier and i
 workflows/<id>.yml       hub workflows   (optional <id>.png next to it)
 apps/<id>.yml            hub apps        (workflows only as { hub: <workflow id> })
 listings/<plugins|workflows|apps>/<id>/   optional hub page extras: listing.yml + screenshots
+hub-release.json         the release list: which items publish:hub puts on hub.tipeline.com
 scripts/                 check, sync, pack, publish
 ```
 
@@ -196,6 +197,20 @@ The maintainer's routine for every change, from the editor to the live hub. Cont
 only need step 1; see [Publishing and trust](#publishing-and-trust). Tipeline offers an update
 only when the version goes up, so every published change needs a bump.
 
+Branches: work happens on `dev` (and feature branches off it), and that's where items are
+tested with `publish:local`. `main` is production: the full `publish:hub` only runs there.
+Every item lives on both branches; **`hub-release.json` decides what's on the public hub**:
+
+```json
+{ "plugins": ["google-sheets"], "workflows": ["sheets-rows"], "apps": [] }
+```
+
+`publish:hub` publishes only the listed items, and a full publish removes everything else
+from the hub. `publish:local` ignores the list, so you can test anything locally. `check`
+fails when the list names an item that doesn't exist, or releases a workflow without its
+plugin or an app without its workflows. To release a new item, add it to the list in the
+pull request that takes it to `main`, after you've tested it.
+
 1. **Make the change and bump the version** (by hand):
    - Plugin: `version` in `index.mjs` **and** `package.json`. `check` fails when they differ.
    - Workflow or app: `version:` in the YAML.
@@ -205,7 +220,8 @@ only when the version goes up, so every published change needs a bump.
 3. **Test it in Tipeline** (by hand): run `tipeline hub check` (or wait for the background
    sync), then click **Update** on the item. For a plugin, restart Core afterwards (see
    above). Run its demo or workflow.
-4. **Publish to the hub site's folder:** `npm run publish:hub` (add `-- --dry-run` to preview).
+4. **Merge to `main` and publish to the hub site's folder:** a new item also goes into
+   `hub-release.json`. On `main`, run `npm run publish:hub` (add `-- --dry-run` to preview).
    Nothing is live yet: it only writes into `../tipeline-hub`.
 5. **Review and go live** (by hand, in `tipeline-hub`): check the changes, then commit them
    and merge to `main`. Cloudflare builds and deploys the site. See that repo's README.
@@ -227,14 +243,16 @@ While testing:
 
 - **Changed but not bumped:** both publish commands list it and the hub keeps the old file
   and page. Bump and run again.
-- **Only some items:** `npm run publish:hub -- gmail sheets-rows`.
+- **Only some items:** `npm run publish:hub -- gmail sheets-rows`. They must be on the release
+  list; anything else is refused.
 - **Running it twice is safe:** an unchanged item keeps its file and date. Only its page
   details (tags, changelog, screenshots) are refreshed, so those need no version bump.
 - **Full publishes run from `main`:** `publish:hub` with no item names refuses to run on any
-  other branch, because it removes items that branch doesn't have. `--dry-run` and named items
-  work from any branch.
-- **Removing an item:** delete it here and run a full `npm run publish:hub`. It removes the
-  item's `hub.json` entry, files and page data. Publishing only some items leaves it and lists
+  other branch, because it removes items that aren't released there. `--dry-run` and named
+  items work from any branch.
+- **Removing an item from the hub:** take it off `hub-release.json` (or delete it here) and run
+  a full `npm run publish:hub`. It removes the item's `hub.json` entry, files and page data.
+  The code can stay in the repo. Publishing only some items leaves it and lists
   it. A build fails if a collection still lists it, so remove it from `content/collections.yml`
   too. People who installed it keep it, but stop getting updates.
 
@@ -411,13 +429,13 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 
 | Command | What it does |
 |---|---|
-| `npm run check` | Plugins load the way Core loads them; exports are complete; versions agree; params build into Core's schema; docs examples and every plugin step in a workflow pass that schema; apps only use hub workflows. |
+| `npm run check` | Plugins load the way Core loads them; exports are complete; versions agree; params build into Core's schema; docs examples and every plugin step in a workflow pass that schema; apps only use hub workflows; `hub-release.json` names real items and releases what they need. |
 | `npm run check -- --cli` | Also runs `tipeline workflow validate` on every YAML (core steps, variables). Core must be running. |
 | `npm test` | Plugin and publishing unit tests. |
 | `npm run sync [-- <id> ...]` | Copies plugins into `~/Tipeline/plugins/<id>`. |
 | `npm run pack` | Builds `dist/hub/` (hub.json, plugin zips, workflows, apps, images) with sha256 checksums. |
 | `npm run publish:local` | Packs and merges into `~/Tipeline/hub`. `node scripts/publish.mjs --hub <dir> [--dry-run]` for another folder or a preview. |
-| `npm run publish:hub [-- <id> ...]` | Packs and writes new versions and page data into `../tipeline-hub`. `--dry-run`, `--hub <dir>`, or `TIPELINE_HUB_DIR`. Nothing goes live until it's merged there. |
+| `npm run publish:hub [-- <id> ...]` | Packs and writes the items on `hub-release.json` (new versions and page data) into `../tipeline-hub`; a full publish, only from `main`, removes the rest. `--dry-run`, `--hub <dir>`, or `TIPELINE_HUB_DIR`. Nothing goes live until it's merged there. |
 
 ## Troubleshooting
 
