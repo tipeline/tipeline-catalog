@@ -1,55 +1,48 @@
 /**
- * Drupal plugin — create, read, update, and delete content via Drupal's
- * JSON:API module, plus a generic authorized "API Call" action. Mirrors
- * Make.com's Drupal integration (Create/Get/Update/Delete a Content, Make an
- * API Call).
+ * Drupal plugin — create, read, update and delete content (nodes) through
+ * Drupal's core JSON:API module, plus a generic authorized "API Call" action.
  *
- * Install: run `npm run sync` in tipeline-catalog, which copies this folder to ~/Tipeline/plugins/drupal. The
- * core engine loads the plugin automatically on startup (or via a hot-reload
- * call to PluginLoader.reloadSingle for this path). No extra npm deps —
- * everything here runs on Node's built-in fetch.
+ * Install: run `npm run sync` in tipeline-catalog, which copies this folder to
+ * ~/Tipeline/plugins/drupal. No npm dependencies.
  *
  * Requirements on the Drupal site: the core JSON:API module must be enabled
- * (admin/modules). Authentication is up to you — see "Auth" below.
+ * (admin/modules), plus whatever module provides your auth scheme.
  *
- * Auth: this plugin doesn't assume any particular auth scheme — every action
- * takes a plain `auth` string and sends it as the request's Authorization
- * header verbatim (scheme included). It has no idea what a credential looks
- * like, the same way google-docs just takes a plain `accessToken` string.
- * That means swapping auth methods is a task-YAML change, not a plugin
- * change:
+ * Auth: every action takes a plain `auth` string and sends it as the
+ * Authorization header verbatim, scheme included, so switching auth methods is
+ * a workflow change, not a plugin change:
  *
- *   - HTTP Basic Auth (Drupal core ships the `basic_auth` module since 8.x —
- *     just enable it). Build the header value with the built-in `api`
- *     group's `basicAuth` action, which base64-encodes "username:password"
- *     — no network call, Basic Auth has no separate login step:
+ *   - HTTP Basic Auth (core `basic_auth` module). Build the value with the
+ *     built-in `api.basicAuth` action, which base64-encodes "user:password":
  *
  *       - group: api
  *         name: basicAuth
  *         params:
- *           username: '{{ env.DRUPAL_USER }}'
- *           password: '{{ env.DRUPAL_PASS }}'
- *         destination: _global.drupalAuth
+ *           username: '{{ _env.DRUPAL_USER }}'
+ *           password: '{{ _env.DRUPAL_PASS }}'
+ *         destination: drupalAuth
  *       # then on every drupal.* action:
- *       #   auth: 'Basic {{ _global.drupalAuth }}'
+ *       #   auth: 'Basic {{ drupalAuth }}'
  *
- *   - OAuth2 (e.g. the `simple_oauth` contrib module) or a JWT: obtain the
- *     token however that scheme requires — the built-in `api` group's `auth`
- *     action (type: oauth2) for a real OAuth2 flow, or your own means for a
- *     JWT — store it in a global variable, and reuse it the same way:
+ *   - OAuth2 (e.g. the `simple_oauth` contrib module): get a token with
+ *     `api.auth` and pass 'Bearer {{ token.access_token }}'.
  *
- *       #   auth: 'Bearer {{ _global.drupalToken.access_token }}'
- *
- * Either way, `auth` is reused across every action below alongside `baseUrl`
- * (the site's root URL, e.g. https://example.com — no trailing slash needed).
+ * Finding a node: JSON:API only addresses a node by UUID under its content
+ * type (/jsonapi/node/{type}/{uuid}). The get/update/delete actions take a
+ * `node` param that also accepts the node ID (nid), a /node/42 link, a path
+ * alias, or a JSON:API link, and work out the UUID; `contentType` is optional
+ * there, and when it's left out the plugin finds it (a few extra requests).
  *
  * Content shape: `attributes`/`relationships` follow Drupal's JSON:API
- * envelope directly (e.g. attributes: { title, body: { value, format } }) —
- * see https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module
- * for each content type's exact field names.
+ * envelope (e.g. attributes: { title, body: { value, format } }); see
+ * https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module
  *
  * Usage in a task YAML: see plugins/drupal/examples/drupal-demo.yml
  */
+
+import { STATUS_CODES } from 'node:http';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function requireParam(params, name, actionName) {
   const value = params?.[name];
@@ -59,11 +52,9 @@ function requireParam(params, name, actionName) {
   return value;
 }
 
-// attributes/relationships/headers are structural (merged into a JSON object
-// before being sent) — if the builder's free-text field held a literal JSON
-// object the user typed, it arrives here as a plain string and needs
-// parsing. A value that's already an object (resolved from a {= name =}
-// variable reference) passes through unchanged.
+// attributes/relationships/headers are objects. Typed into the builder's
+// textarea they arrive as a JSON string; from a {= name =} reference they
+// arrive as an object and pass through unchanged.
 function parseJsonParam(value, name, actionName) {
   if (value === undefined || value === null || value === '') return undefined;
   if (typeof value !== 'string') return value;
@@ -76,8 +67,25 @@ function parseJsonParam(value, name, actionName) {
   }
 }
 
+function siteRoot(baseUrl) {
+  return String(baseUrl).trim().replace(/\/+$/, '');
+}
+
+// The provider's message from a JSON:API error document, or the raw body.
+function errorMessage(body) {
+  if (!body.trim()) return '(empty response)';
+  try {
+    const error = JSON.parse(body).errors?.[0];
+    if (error) return error.detail || error.title || body;
+  } catch {
+    // not JSON — keep the raw body
+  }
+  return body;
+}
+
 async function drupalFetch(baseUrl, auth, pathAndQuery, init = {}) {
-  const url = `${baseUrl.replace(/\/$/, '')}${pathAndQuery}`;
+  const url = `${siteRoot(baseUrl)}${pathAndQuery}`;
+  const method = (init.method ?? 'GET').toUpperCase();
   const response = await fetch(url, {
     ...init,
     headers: {
@@ -88,12 +96,249 @@ async function drupalFetch(baseUrl, auth, pathAndQuery, init = {}) {
   });
 
   if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Drupal JSON:API error: ${response.status} ${response.statusText} - ${body}`);
+    const message = errorMessage(await response.text());
+    // HTTP/2 responses have no status text; use the standard name instead.
+    const statusText = response.statusText || STATUS_CODES[response.status] || '';
+    // The URL is in the message so a 404 says which path didn't exist.
+    const error = new Error(
+      `Drupal API error: ${response.status} ${statusText} - ${message} (${method} ${url})`
+    );
+    error.status = response.status;
+    throw error;
   }
 
   return response;
 }
+
+/**
+ * Reads what the user passed as "node": a UUID, a node ID, or a link on the
+ * site. Returns { uuid } | { nid } | { bundle, uuid } | { url } (a path alias,
+ * resolved later through the alias API or the page).
+ */
+function parseNodeRef(value, baseUrl, actionName) {
+  const text = String(value).trim();
+  if (UUID_RE.test(text)) return { uuid: text };
+  if (/^\d+$/.test(text)) return { nid: text };
+
+  let url;
+  try {
+    // A path is relative to the site root, which may include a subfolder.
+    url = new URL(text.startsWith('/') ? `${siteRoot(baseUrl)}${text}` : text);
+  } catch {
+    url = undefined;
+  }
+  if (!url || !/^https?:$/.test(url.protocol)) {
+    throw new Error(
+      `drupal.${actionName}: "node" must be a node ID (e.g. 42), a UUID, or the node's URL on the site`
+    );
+  }
+  // Never send the site's credentials to another host.
+  if (url.origin !== new URL(siteRoot(baseUrl)).origin) {
+    throw new Error(
+      `drupal.${actionName}: the node URL "${text}" is not on the site in "baseUrl" (${siteRoot(baseUrl)})`
+    );
+  }
+
+  const jsonApi = url.pathname.match(/\/node\/([^/]+)\/([^/]+)\/?$/);
+  if (jsonApi && UUID_RE.test(jsonApi[2])) return { bundle: jsonApi[1], uuid: jsonApi[2] };
+  const canonical = url.pathname.match(/\/node\/(\d+)(?:\/|$)/);
+  if (canonical) return { nid: canonical[1] };
+  return { url };
+}
+
+// The node types JSON:API exposes, read from the /jsonapi index
+// (links keyed "node--article", "node--page", …).
+async function nodeBundles(baseUrl, auth, actionName) {
+  let index;
+  try {
+    index = await (await drupalFetch(baseUrl, auth, '/jsonapi')).json();
+  } catch (error) {
+    if (error.status === 404) {
+      throw new Error(
+        `drupal.${actionName}: no JSON:API at ${siteRoot(baseUrl)}/jsonapi. Check that "baseUrl" is the site root and that the JSON:API module is enabled.`
+      );
+    }
+    throw error;
+  }
+  return Object.keys(index.links ?? {})
+    .filter((key) => key.startsWith('node--'))
+    .map((key) => key.slice('node--'.length));
+}
+
+// Node ID behind a path alias (/hotels/my-hotel), via core's path_alias
+// resource. Its rows are only visible to accounts with "administer url
+// aliases"; for anyone else the list comes back empty (or 403/404 when the
+// resource is disabled), and the caller falls back to reading the page.
+async function nidFromAliasApi(baseUrl, auth, url) {
+  // Aliases are stored relative to the site root, without a subfolder.
+  const rootPath = new URL(siteRoot(baseUrl)).pathname.replace(/\/+$/, '');
+  let alias = decodeURIComponent(url.pathname);
+  if (rootPath && alias.startsWith(`${rootPath}/`)) alias = alias.slice(rootPath.length);
+  alias = alias.replace(/\/+$/, '') || '/';
+  try {
+    const response = await drupalFetch(
+      baseUrl,
+      auth,
+      `/jsonapi/path_alias/path_alias?filter[alias]=${encodeURIComponent(alias)}`
+    );
+    const rows = (await response.json()).data ?? [];
+    for (const row of rows) {
+      const nid = String(row.attributes?.path ?? '').match(/^\/node\/(\d+)$/)?.[1];
+      if (nid) return nid;
+    }
+  } catch {
+    // not visible to this account — try the page
+  }
+  return undefined;
+}
+
+// Node ID read from the page itself, for when the alias API isn't available.
+// Tried in order: <link rel="shortlink" href="…/node/42"> (core, but Metatag
+// often removes it), the full-view <article data-history-node-id="42">
+// (core node template), and a "page-node-42" class on <body> (many themes).
+function nidFromHtml(html) {
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    if (!/\brel=["']?shortlink\b/i.test(tag)) continue;
+    const nid = tag.match(/\bhref=["']?[^"'\s>]*\/node\/(\d+)\b/i)?.[1];
+    if (nid) return nid;
+  }
+  // Teasers on the same page carry data-history-node-id too; only the
+  // full view mode is the page's own node.
+  for (const tag of html.match(/<article\b[^>]*>/gi) ?? []) {
+    if (!/node--view-mode-full\b/.test(tag)) continue;
+    const nid = tag.match(/\bdata-history-node-id=["']?(\d+)/i)?.[1];
+    if (nid) return nid;
+  }
+  const body = html.match(/<body\b[^>]*>/i)?.[0] ?? '';
+  return body.match(/\bpage-node-(\d+)\b/)?.[1];
+}
+
+async function nidFromUrl(baseUrl, auth, url, actionName) {
+  const fromApi = await nidFromAliasApi(baseUrl, auth, url);
+  if (fromApi) return fromApi;
+
+  let html = '';
+  try {
+    const response = await fetch(url.href, { headers: { Authorization: auth, Accept: 'text/html' } });
+    if (response.ok) html = await response.text();
+  } catch {
+    // reported below
+  }
+  const fromPage = nidFromHtml(html);
+  if (fromPage) return fromPage;
+
+  throw new Error(
+    `drupal.${actionName}: couldn't find the node behind ${url.href}: the path_alias API gave nothing for this account (it needs "administer url aliases") and the page shows no node ID. Pass its node ID or UUID instead.`
+  );
+}
+
+// A wrong content type gives a bare 404 (there's no route for it). Say so,
+// with the site's real machine names; otherwise leave the 404 as it is.
+async function explainMissingBundle(params, contentType, actionName) {
+  let bundles;
+  try {
+    bundles = await nodeBundles(params.baseUrl, params.auth, actionName);
+  } catch {
+    return;
+  }
+  if (!bundles.includes(contentType)) {
+    throw new Error(
+      `drupal.${actionName}: the site has no content type "${contentType}". Use its machine name: ${bundles.join(', ')}`
+    );
+  }
+}
+
+// Runs a request against a known content type, explaining a 404 caused by a
+// wrong content type name.
+async function withBundleCheck(params, contentType, actionName, request) {
+  try {
+    return await request();
+  } catch (error) {
+    if (error.status === 404) await explainMissingBundle(params, contentType, actionName);
+    throw error;
+  }
+}
+
+/**
+ * Works out { bundle, uuid } for the "node" param, plus `data` when finding it
+ * already fetched the node. Requests made:
+ *   UUID + content type → none
+ *   UUID alone          → the /jsonapi index, then one GET per content type until found
+ *   node ID             → one filtered list per content type (just one if given)
+ *   path alias          → the path_alias API (and the page if that gives nothing), then as for a node ID
+ */
+async function resolveNode(params, actionName, include = '') {
+  const { baseUrl, auth } = params;
+  const ref = parseNodeRef(requireParam(params, 'node', actionName), baseUrl, actionName);
+  const contentType = params.contentType ? String(params.contentType).trim() : ref.bundle;
+
+  if (ref.url) ref.nid = await nidFromUrl(baseUrl, auth, ref.url, actionName);
+
+  if (ref.uuid && contentType) return { bundle: contentType, uuid: ref.uuid };
+
+  const bundles = contentType ? [contentType] : await nodeBundles(baseUrl, auth, actionName);
+  for (const bundle of bundles) {
+    const query = [];
+    if (ref.nid) query.push(`filter[drupal_internal__nid]=${ref.nid}`);
+    if (include) query.push(`include=${encodeURIComponent(include)}`);
+    const path = ref.nid ? `/jsonapi/node/${bundle}` : `/jsonapi/node/${bundle}/${ref.uuid}`;
+
+    let body;
+    try {
+      const response = await drupalFetch(baseUrl, auth, `${path}${query.length ? `?${query.join('&')}` : ''}`);
+      body = await response.json();
+    } catch (error) {
+      if (error.status !== 404) throw error;
+      // Probing every content type: a 404 just means "not this one".
+      if (!contentType) continue;
+      await explainMissingBundle(params, contentType, actionName);
+      throw error;
+    }
+    const data = ref.nid ? body.data?.[0] : body.data;
+    if (data) return { bundle, uuid: data.id, data };
+  }
+
+  const what = ref.nid ? `node ID ${ref.nid}` : `UUID ${ref.uuid}`;
+  const where = contentType
+    ? `content type "${contentType}"`
+    : `any content type (${bundles.join(', ') || 'none found'})`;
+  throw new Error(`drupal.${actionName}: no node with ${what} in ${where}, or this account can't see it`);
+}
+
+const BASE_URL_PARAM = {
+  name: 'baseUrl',
+  type: 'string',
+  label: 'Base URL',
+  description:
+    "Site root, e.g. 'https://example.com' (with the subfolder if Drupal lives in one). Don't add /jsonapi; the plugin does.",
+  required: true,
+};
+
+const AUTH_PARAM = {
+  name: 'auth',
+  type: 'string',
+  label: 'Auth',
+  description:
+    "Full Authorization header value, scheme included. Basic Auth: 'Basic {{ drupalAuth }}' (build it with api.basicAuth). OAuth2: 'Bearer {{ token.access_token }}' (get it with api.auth). Sent as-is.",
+  required: true,
+};
+
+const NODE_PARAM = {
+  name: 'node',
+  type: 'string',
+  label: 'Node',
+  description:
+    "Node ID (42), UUID, or the node's URL on the site: /node/42, its path alias, or a JSON:API link.",
+  required: true,
+};
+
+const OPTIONAL_CONTENT_TYPE_PARAM = {
+  name: 'contentType',
+  type: 'string',
+  label: 'Content Type',
+  description:
+    "Machine name, e.g. 'article' or 'page'. Optional: left empty, the plugin finds it (a few extra requests).",
+};
 
 export default {
   group: 'drupal',
@@ -101,14 +346,14 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.2',
   image: 'image.png',
 
   actions: {
     async createContent(params) {
-      const baseUrl = requireParam(params, 'baseUrl', 'createContent');
+      requireParam(params, 'baseUrl', 'createContent');
       const auth = requireParam(params, 'auth', 'createContent');
-      const contentType = requireParam(params, 'contentType', 'createContent');
+      const contentType = String(requireParam(params, 'contentType', 'createContent')).trim();
       const attributes = parseJsonParam(
         requireParam(params, 'attributes', 'createContent'),
         'attributes',
@@ -116,43 +361,42 @@ export default {
       );
       const relationships = parseJsonParam(params?.relationships, 'relationships', 'createContent');
 
-      const response = await drupalFetch(baseUrl, auth, `/jsonapi/node/${contentType}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/vnd.api+json' },
-        body: JSON.stringify({
-          data: {
-            type: `node--${contentType}`,
-            attributes,
-            ...(relationships ? { relationships } : {}),
-          },
-        }),
-      });
-
-      return (await response.json()).data;
-    },
-
-    async getContent(params) {
-      const baseUrl = requireParam(params, 'baseUrl', 'getContent');
-      const auth = requireParam(params, 'auth', 'getContent');
-      const contentType = requireParam(params, 'contentType', 'getContent');
-      const uuid = requireParam(params, 'uuid', 'getContent');
-      const include = params?.include;
-
-      const query = include ? `?include=${encodeURIComponent(include)}` : '';
-      const response = await drupalFetch(
-        baseUrl,
-        auth,
-        `/jsonapi/node/${contentType}/${uuid}${query}`
+      const response = await withBundleCheck(params, contentType, 'createContent', () =>
+        drupalFetch(params.baseUrl, auth, `/jsonapi/node/${contentType}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/vnd.api+json' },
+          body: JSON.stringify({
+            data: {
+              type: `node--${contentType}`,
+              attributes,
+              ...(relationships ? { relationships } : {}),
+            },
+          }),
+        })
       );
 
       return (await response.json()).data;
     },
 
+    async getContent(params) {
+      requireParam(params, 'baseUrl', 'getContent');
+      requireParam(params, 'auth', 'getContent');
+      const include = params?.include || '';
+
+      const node = await resolveNode(params, 'getContent', include);
+      if (node.data) return node.data;
+
+      const query = include ? `?include=${encodeURIComponent(include)}` : '';
+      const response = await withBundleCheck(params, node.bundle, 'getContent', () =>
+        drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}${query}`)
+      );
+      return (await response.json()).data;
+    },
+
     async updateContent(params) {
-      const baseUrl = requireParam(params, 'baseUrl', 'updateContent');
-      const auth = requireParam(params, 'auth', 'updateContent');
-      const contentType = requireParam(params, 'contentType', 'updateContent');
-      const uuid = requireParam(params, 'uuid', 'updateContent');
+      requireParam(params, 'baseUrl', 'updateContent');
+      requireParam(params, 'auth', 'updateContent');
+      requireParam(params, 'node', 'updateContent');
       const attributes = parseJsonParam(params?.attributes, 'attributes', 'updateContent');
       const relationships = parseJsonParam(params?.relationships, 'relationships', 'updateContent');
 
@@ -162,33 +406,37 @@ export default {
         );
       }
 
-      const response = await drupalFetch(baseUrl, auth, `/jsonapi/node/${contentType}/${uuid}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/vnd.api+json' },
-        body: JSON.stringify({
-          data: {
-            type: `node--${contentType}`,
-            id: uuid,
-            ...(attributes ? { attributes } : {}),
-            ...(relationships ? { relationships } : {}),
-          },
-        }),
-      });
+      const node = await resolveNode(params, 'updateContent');
+      const response = await withBundleCheck(params, node.bundle, 'updateContent', () =>
+        drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/vnd.api+json' },
+          body: JSON.stringify({
+            data: {
+              type: `node--${node.bundle}`,
+              id: node.uuid,
+              ...(attributes ? { attributes } : {}),
+              ...(relationships ? { relationships } : {}),
+            },
+          }),
+        })
+      );
 
       return (await response.json()).data;
     },
 
     async deleteContent(params) {
-      const baseUrl = requireParam(params, 'baseUrl', 'deleteContent');
-      const auth = requireParam(params, 'auth', 'deleteContent');
-      const contentType = requireParam(params, 'contentType', 'deleteContent');
-      const uuid = requireParam(params, 'uuid', 'deleteContent');
+      requireParam(params, 'baseUrl', 'deleteContent');
+      requireParam(params, 'auth', 'deleteContent');
 
-      await drupalFetch(baseUrl, auth, `/jsonapi/node/${contentType}/${uuid}`, {
-        method: 'DELETE',
-      });
+      const node = await resolveNode(params, 'deleteContent');
+      await withBundleCheck(params, node.bundle, 'deleteContent', () =>
+        drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}`, {
+          method: 'DELETE',
+        })
+      );
 
-      return { uuid, deleted: true };
+      return { uuid: node.uuid, contentType: node.bundle, deleted: true };
     },
 
     async apiCall(params) {
@@ -198,12 +446,9 @@ export default {
       const method = params?.method || 'GET';
       const headers = parseJsonParam(params?.headers, 'headers', 'apiCall');
       let body = params?.body;
-      // An unselected/empty textarea submits '' rather than omitting the key,
-      // so '' is treated as "no value" the same way requireParam does above.
-      // Unlike attributes/headers, body isn't parsed here: it's sent as raw
-      // request bytes either way — a literal string typed in the textarea is
-      // already the exact bytes to send (JSON or otherwise), and an object
-      // resolved from a {= name =} reference gets JSON.stringify'd below.
+      // An empty textarea submits '' rather than leaving the key out. The body
+      // isn't parsed: a typed string is sent as-is, an object from a
+      // {= name =} reference is JSON-stringified.
       const hasBody = body !== undefined && body !== '';
       if (hasBody && ['GET', 'HEAD'].includes(method.toUpperCase())) {
         throw new Error(`drupal.apiCall: "body" cannot be used with method "${method}" — GET/HEAD requests cannot carry a body.`);
@@ -225,21 +470,8 @@ export default {
 
   params: {
     createContent: [
-      {
-        name: 'baseUrl',
-        type: 'string',
-        label: 'Base URL',
-        description: "Site root only, e.g. 'https://example.com' — no trailing slash, and don't include /jsonapi here, the plugin appends the JSON:API path itself.",
-        required: true,
-      },
-      {
-        name: 'auth',
-        type: 'string',
-        label: 'Auth',
-        description:
-          "Full Authorization header value — scheme and all. Basic Auth: 'Basic {{ _global.drupalAuth }}' (build the value with api.basicAuth). OAuth2/JWT: 'Bearer {{ _global.drupalToken.access_token }}' (build it with api.auth or your own JWT action). The plugin sends whatever you pass here verbatim.",
-        required: true,
-      },
+      BASE_URL_PARAM,
+      AUTH_PARAM,
       {
         name: 'contentType',
         type: 'string',
@@ -266,23 +498,10 @@ export default {
       },
     ],
     getContent: [
-      {
-        name: 'baseUrl',
-        type: 'string',
-        label: 'Base URL',
-        description: "Site root only, e.g. 'https://example.com' — no trailing slash, and don't include /jsonapi here, the plugin appends the JSON:API path itself.",
-        required: true,
-      },
-      {
-        name: 'auth',
-        type: 'string',
-        label: 'Auth',
-        description:
-          "Full Authorization header value — scheme and all. Basic Auth: 'Basic {{ _global.drupalAuth }}' (build the value with api.basicAuth). OAuth2/JWT: 'Bearer {{ _global.drupalToken.access_token }}' (build it with api.auth or your own JWT action). The plugin sends whatever you pass here verbatim.",
-        required: true,
-      },
-      { name: 'contentType', type: 'string', label: 'Content Type', required: true },
-      { name: 'uuid', type: 'string', label: 'UUID', required: true },
+      BASE_URL_PARAM,
+      AUTH_PARAM,
+      NODE_PARAM,
+      OPTIONAL_CONTENT_TYPE_PARAM,
       {
         name: 'include',
         type: 'string',
@@ -291,23 +510,10 @@ export default {
       },
     ],
     updateContent: [
-      {
-        name: 'baseUrl',
-        type: 'string',
-        label: 'Base URL',
-        description: "Site root only, e.g. 'https://example.com' — no trailing slash, and don't include /jsonapi here, the plugin appends the JSON:API path itself.",
-        required: true,
-      },
-      {
-        name: 'auth',
-        type: 'string',
-        label: 'Auth',
-        description:
-          "Full Authorization header value — scheme and all. Basic Auth: 'Basic {{ _global.drupalAuth }}' (build the value with api.basicAuth). OAuth2/JWT: 'Bearer {{ _global.drupalToken.access_token }}' (build it with api.auth or your own JWT action). The plugin sends whatever you pass here verbatim.",
-        required: true,
-      },
-      { name: 'contentType', type: 'string', label: 'Content Type', required: true },
-      { name: 'uuid', type: 'string', label: 'UUID', required: true },
+      BASE_URL_PARAM,
+      AUTH_PARAM,
+      NODE_PARAM,
+      OPTIONAL_CONTENT_TYPE_PARAM,
       {
         name: 'attributes',
         type: 'variable',
@@ -324,41 +530,10 @@ export default {
         description: 'Relationship values to update, as literal JSON or a {= varName =} reference.',
       },
     ],
-    deleteContent: [
-      {
-        name: 'baseUrl',
-        type: 'string',
-        label: 'Base URL',
-        description: "Site root only, e.g. 'https://example.com' — no trailing slash, and don't include /jsonapi here, the plugin appends the JSON:API path itself.",
-        required: true,
-      },
-      {
-        name: 'auth',
-        type: 'string',
-        label: 'Auth',
-        description:
-          "Full Authorization header value — scheme and all. Basic Auth: 'Basic {{ _global.drupalAuth }}' (build the value with api.basicAuth). OAuth2/JWT: 'Bearer {{ _global.drupalToken.access_token }}' (build it with api.auth or your own JWT action). The plugin sends whatever you pass here verbatim.",
-        required: true,
-      },
-      { name: 'contentType', type: 'string', label: 'Content Type', required: true },
-      { name: 'uuid', type: 'string', label: 'UUID', required: true },
-    ],
+    deleteContent: [BASE_URL_PARAM, AUTH_PARAM, NODE_PARAM, OPTIONAL_CONTENT_TYPE_PARAM],
     apiCall: [
-      {
-        name: 'baseUrl',
-        type: 'string',
-        label: 'Base URL',
-        description: "Site root only, e.g. 'https://example.com' — no trailing slash, and don't include /jsonapi here, the plugin appends the JSON:API path itself.",
-        required: true,
-      },
-      {
-        name: 'auth',
-        type: 'string',
-        label: 'Auth',
-        description:
-          "Full Authorization header value — scheme and all. Basic Auth: 'Basic {{ _global.drupalAuth }}' (build the value with api.basicAuth). OAuth2/JWT: 'Bearer {{ _global.drupalToken.access_token }}' (build it with api.auth or your own JWT action). The plugin sends whatever you pass here verbatim.",
-        required: true,
-      },
+      BASE_URL_PARAM,
+      AUTH_PARAM,
       {
         name: 'method',
         type: 'string',
@@ -393,9 +568,6 @@ export default {
     ],
   },
 
-  // Shown in the builder's action dialog and the plugin detail page.
-  // Declares each action's output type — used to filter/validate the
-  // "destination" variable its result is written into.
   returns: {
     createContent: 'object',
     getContent: 'object',
@@ -407,31 +579,33 @@ export default {
   docs: {
     createContent: {
       description:
-        'Creates a new content item for the given content type via JSON:API and returns the created node.',
+        'Creates a node of the given content type and returns it (its "id" is the UUID; attributes.drupal_internal__nid is the node ID).',
       example:
-        "- group: drupal\n  name: createContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ _global.drupalAuth }}'\n    contentType: article\n    attributes:\n      title: 'Hello from Tipeline'\n      body:\n        value: '<p>Created via the API</p>'\n        format: basic_html\n  destination: newNode",
+        "- group: drupal\n  name: createContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    contentType: article\n    attributes:\n      title: 'Hello from Tipeline'\n      body:\n        value: '<p>Created via the API</p>'\n        format: basic_html\n  destination: newNode",
     },
     getContent: {
-      description: "Retrieves a content item by UUID for the given content type.",
+      description:
+        'Gets a node by node ID, UUID or URL. The content type is optional; without it the plugin finds it.',
       example:
-        "- group: drupal\n  name: getContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ _global.drupalAuth }}'\n    contentType: article\n    uuid: '{{ newNode.id }}'\n  destination: fetchedNode",
+        "- group: drupal\n  name: getContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '42'\n  destination: fetchedNode",
     },
     updateContent: {
       description:
-        'Updates a content item by UUID. Pass "attributes" and/or "relationships" — at least one is required.',
+        'Updates a node given by node ID, UUID or URL. Pass "attributes" and/or "relationships"; at least one is required.',
       example:
-        "- group: drupal\n  name: updateContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ _global.drupalAuth }}'\n    contentType: article\n    uuid: '{{ newNode.id }}'\n    attributes:\n      title: 'Updated title'\n  destination: updatedNode",
+        "- group: drupal\n  name: updateContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '{{ newNode.id }}'\n    contentType: article\n    attributes:\n      title: 'Updated title'\n  destination: updatedNode",
     },
     deleteContent: {
-      description: 'Deletes a content item by UUID for the given content type.',
+      description:
+        'Deletes a node given by node ID, UUID or URL, for good (Drupal has no trash). Returns its uuid and content type.',
       example:
-        "- group: drupal\n  name: deleteContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ _global.drupalAuth }}'\n    contentType: article\n    uuid: '{{ newNode.id }}'",
+        "- group: drupal\n  name: deleteContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '{{ newNode.id }}'\n    contentType: article",
     },
     apiCall: {
       description:
         'Performs an arbitrary authorized API call against the Drupal site (JSON:API or any other authenticated endpoint on it).',
       example:
-        "- group: drupal\n  name: apiCall\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ _global.drupalAuth }}'\n    method: GET\n    path: '/jsonapi/node/article?filter[status]=1&sort=-created'\n  destination: publishedArticles",
+        "- group: drupal\n  name: apiCall\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    method: GET\n    path: '/jsonapi/node/article?filter[status]=1&sort=-created'\n  destination: publishedArticles",
     },
   },
 };

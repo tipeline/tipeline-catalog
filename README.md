@@ -388,6 +388,7 @@ The names below are the ones the demos and hub workflows use.
 | `hubspot` | `HUBSPOT_TOKEN` (`pat-…`) | HubSpot → Settings → Integrations → Private Apps. |
 | `stripe` | `STRIPE_SECRET_KEY` (`sk_test_…`) | Dashboard (Test mode) → Developers → API keys. |
 | `twilio` | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Twilio Console home page; `TWILIO_FROM` is your Twilio number. |
+| `drupal` | `DRUPAL_BASE_URL`, `DRUPAL_USER`, `DRUPAL_PASS` | The site root and a Drupal account. Enable the core JSON:API and HTTP Basic Authentication modules. Workflows join user + password with `api.basicAuth`. |
 
 The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD_SERVER_ID`,
 `DISCORD_CHANNEL_ID`, `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
