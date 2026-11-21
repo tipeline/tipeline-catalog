@@ -1,4 +1,4 @@
-version: 1.0.2
+version: 1.0.0
 name: 'Test: Drupal plugin'
 description: >
   Runs every drupal action on a Drupal site: creates a "Tipeline test" article, reads it

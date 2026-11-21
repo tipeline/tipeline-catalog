@@ -1,0 +1,7 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-20
+    notes: >-
+      First release. Create, read, update and delete Drupal content over the core JSON:API
+      module, and call any other endpoint with "API Call". Nodes can be found by UUID, node
+      ID, /node/42 link or path alias, and reading a node can return its included entities.

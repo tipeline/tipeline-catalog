@@ -71,13 +71,13 @@ Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-f
 ## Status
 
 Every plugin passes its unit tests, which check the requests it builds against a fake
-`fetch`. **None of them has been run against the real service yet**, so expect fixes as
+`fetch`. **Most of them haven't been run against the real service yet**, so expect fixes as
 each one gets its first real run. Plugins move to this list once their demo
 (`examples/<id>-demo.yml`) has passed against a real account:
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| none yet | all 22 plugins |
+| `drupal` | the other 21 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
