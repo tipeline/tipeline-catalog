@@ -346,7 +346,7 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
@@ -586,7 +586,7 @@ export default {
   docs: {
     createContent: {
       description:
-        'Creates a node of the given content type and returns it (its "id" is the UUID; attributes.drupal_internal__nid is the node ID).',
+        'Creates a node (article, page, ...) of the given content type and returns it (its "id" is the UUID; attributes.drupal_internal__nid is the node ID).',
       example:
         "- group: drupal\n  name: createContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    contentType: article\n    attributes:\n      title: 'Hello from Tipeline'\n      body:\n        value: '<p>Created via the API</p>'\n        format: basic_html\n  destination: newNode",
     },
