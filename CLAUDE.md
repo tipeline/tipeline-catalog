@@ -365,15 +365,17 @@ plugin's docs examples and every plugin step in every YAML against that action's
 ## Status
 
 - 22 plugins (versions in each `index.mjs`) and 16 hub workflows, listed in README.md. No
-  apps yet. `hub-release.json` is empty: nothing is released to hub.tipeline.com yet.
+  apps yet. `hub-release.json` lists only `drupal` (1.0.0), the first item released to
+  hub.tipeline.com.
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
-- **No plugin has run against a real account yet**, Google included. Expect fixes from the
-  first real runs. README "Status" is the record of which ones have.
+- **Only `drupal` has run against a real site** (tested by the maintainer, 2026-11-20); the
+  other 21, Google included, are unit-tested only. Expect fixes from their first real runs.
+  README "Status" is the record of which ones have.
 
 ## Open follow-ups
 
-- Run every demo against a real account and fix what breaks (Google ones too).
+- Run every other demo against a real account and fix what breaks (Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
