@@ -1,4 +1,9 @@
 changelog:
+  - version: 1.0.1
+    date: 2026-11-20
+    notes: >-
+      Clearer description for "Create Content": it now names article and page as example
+      content types. No change in behaviour.
   - version: 1.0.0
     date: 2026-11-20
     notes: >-
