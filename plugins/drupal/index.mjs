@@ -260,8 +260,8 @@ async function withBundleCheck(params, contentType, actionName, request) {
 }
 
 /**
- * Works out { bundle, uuid } for the "node" param, plus `data` when finding it
- * already fetched the node. Requests made:
+ * Works out { bundle, uuid } for the "node" param, plus `data` and `included`
+ * when finding it already fetched the node. Requests made:
  *   UUID + content type → none
  *   UUID alone          → the /jsonapi index, then one GET per content type until found
  *   node ID             → one filtered list per content type (just one if given)
@@ -295,7 +295,7 @@ async function resolveNode(params, actionName, include = '') {
       throw error;
     }
     const data = ref.nid ? body.data?.[0] : body.data;
-    if (data) return { bundle, uuid: data.id, data };
+    if (data) return { bundle, uuid: data.id, data, included: body.included };
   }
 
   const what = ref.nid ? `node ID ${ref.nid}` : `UUID ${ref.uuid}`;
@@ -346,7 +346,7 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.2',
+  version: '1.0.3',
   image: 'image.png',
 
   actions: {
@@ -383,14 +383,20 @@ export default {
       requireParam(params, 'auth', 'getContent');
       const include = params?.include || '';
 
+      // With "include", JSON:API sends the related entities (tags, media, …)
+      // in a top-level "included" array next to "data"; it's added to the node
+      // so the workflow gets them, not only their ids under relationships.
+      const withIncluded = (data, included) => (include ? { ...data, included: included ?? [] } : data);
+
       const node = await resolveNode(params, 'getContent', include);
-      if (node.data) return node.data;
+      if (node.data) return withIncluded(node.data, node.included);
 
       const query = include ? `?include=${encodeURIComponent(include)}` : '';
       const response = await withBundleCheck(params, node.bundle, 'getContent', () =>
         drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}${query}`)
       );
-      return (await response.json()).data;
+      const body = await response.json();
+      return withIncluded(body.data, body.included);
     },
 
     async updateContent(params) {
@@ -506,7 +512,8 @@ export default {
         name: 'include',
         type: 'string',
         label: 'Include',
-        description: 'Comma-separated relationship names to include (JSON:API "include" param), e.g. "field_tags".',
+        description:
+          'Comma-separated relationship names to include (JSON:API "include" param), e.g. "field_tags". The related entities come back in the node\'s "included" array.',
       },
     ],
     updateContent: [
@@ -585,7 +592,7 @@ export default {
     },
     getContent: {
       description:
-        'Gets a node by node ID, UUID or URL. The content type is optional; without it the plugin finds it.',
+        'Gets a node by node ID, UUID or URL. The content type is optional; without it the plugin finds it. With "include", the related entities (e.g. tags) are added to the node as an "included" array.',
       example:
         "- group: drupal\n  name: getContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '42'\n  destination: fetchedNode",
     },

@@ -44,8 +44,10 @@ test('createContent posts a JSON:API document with auth and content type', async
   assert.equal(result.id, UUID);
 });
 
+const tag = { type: 'taxonomy_term--tags', id: 'tag-1', attributes: { name: 'News' } };
+
 test('getContent with UUID and content type makes one request', async () => {
-  fetchMock = mockFetch(() => ({ json: { data: node() } }));
+  fetchMock = mockFetch(() => ({ json: { data: node(), included: [tag] } }));
 
   const result = await actions.getContent({ ...site, node: UUID, contentType: 'article', include: 'field_tags' });
 
@@ -53,6 +55,28 @@ test('getContent with UUID and content type makes one request', async () => {
   assert.equal(fetchMock.calls[0].url.pathname, `/jsonapi/node/article/${UUID}`);
   assert.equal(fetchMock.calls[0].url.searchParams.get('include'), 'field_tags');
   assert.equal(result.attributes.title, 'Hello');
+  assert.deepEqual(result.included, [tag]);
+});
+
+test('getContent returns "included" when it found the node by node ID', async () => {
+  fetchMock = mockFetch(() => ({ json: { data: [node()], included: [tag] } }));
+
+  const result = await actions.getContent({ ...site, node: '42', contentType: 'article', include: 'field_tags' });
+
+  assert.equal(fetchMock.calls.length, 1);
+  assert.equal(fetchMock.calls[0].url.searchParams.get('include'), 'field_tags');
+  assert.equal(result.id, UUID);
+  assert.deepEqual(result.included, [tag]);
+});
+
+test('getContent adds "included" only when include is set', async () => {
+  fetchMock = mockFetch(() => ({ json: { data: node() } }));
+
+  const without = await actions.getContent({ ...site, node: UUID, contentType: 'article' });
+  const withEmpty = await actions.getContent({ ...site, node: UUID, contentType: 'article', include: 'field_tags' });
+
+  assert.equal('included' in without, false);
+  assert.deepEqual(withEmpty.included, []);
 });
 
 test('getContent with a node ID filters by drupal_internal__nid', async () => {
