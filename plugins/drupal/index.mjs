@@ -346,7 +346,7 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.1',
+  version: '1.0.2',
   image: 'image.png',
 
   actions: {
@@ -598,7 +598,7 @@ export default {
     },
     updateContent: {
       description:
-        'Updates a node given by node ID, UUID or URL. Pass "attributes" and/or "relationships"; at least one is required.',
+        'Updates a node given by node ID, UUID or URL. Pass "attributes" and/or "relationships"; at least one is required. Fields you leave out keep their current values.',
       example:
         "- group: drupal\n  name: updateContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '{{ newNode.id }}'\n    contentType: article\n    attributes:\n      title: 'Updated title'\n  destination: updatedNode",
     },
