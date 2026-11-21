@@ -346,7 +346,7 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.2',
+  version: '1.0.3',
   image: 'image.png',
 
   actions: {
@@ -604,7 +604,7 @@ export default {
     },
     deleteContent: {
       description:
-        'Deletes a node given by node ID, UUID or URL, for good (Drupal has no trash). Returns its uuid and content type.',
+        'Deletes a node given by node ID, UUID or URL, for good (Drupal has no trash). Returns its uuid and content type, so a workflow can log what it removed.',
       example:
         "- group: drupal\n  name: deleteContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '{{ newNode.id }}'\n    contentType: article",
     },

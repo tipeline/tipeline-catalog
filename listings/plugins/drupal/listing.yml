@@ -1,4 +1,9 @@
 changelog:
+  - version: 1.0.3
+    date: 2026-11-21
+    notes: >-
+      Clearer description for "Delete Content": it says what the returned uuid and content
+      type are for. No change in behaviour.
   - version: 1.0.2
     date: 2026-11-21
     notes: >-
