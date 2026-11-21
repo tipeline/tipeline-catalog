@@ -1,4 +1,9 @@
 changelog:
+  - version: 1.0.2
+    date: 2026-11-21
+    notes: >-
+      Clearer description for "Update Content": fields you leave out keep their current
+      values. No change in behaviour.
   - version: 1.0.1
     date: 2026-11-20
     notes: >-
