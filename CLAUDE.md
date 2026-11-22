@@ -372,12 +372,12 @@ plugin's docs examples and every plugin step in every YAML against that action's
 ## Status
 
 - 23 plugins (versions in each `index.mjs`) and 16 hub workflows, listed in README.md. No
-  apps yet. `hub-release.json` lists only `drupal` (1.0.0), the first item released to
-  hub.tipeline.com.
+  apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
+  its setup guide) and `drush` (1.0.0, 2026-11-22).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
-- **Only `drupal` has run against a real site** (tested by the maintainer, 2026-11-20); the
-  other 22, Google included, are unit-tested only. Expect fixes from their first real runs.
+- **Only `drupal` and `drush` have run against a real site** (tested by the maintainer,
+  2026-11-20 and 2026-11-22); the other 21, Google included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
 
 ## Open follow-ups

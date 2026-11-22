@@ -1,5 +1,5 @@
 {
-  "plugins": ["drupal"],
+  "plugins": ["drupal", "drush"],
   "workflows": [],
   "apps": []
 }

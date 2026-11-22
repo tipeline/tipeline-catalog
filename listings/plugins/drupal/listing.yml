@@ -1,4 +1,9 @@
 changelog:
+  - version: 1.0.4
+    date: 2026-11-22
+    notes: >-
+      Adds a setup guide to this page: how to turn on JSON:API and HTTP Basic
+      Authentication, allow writes, and give Tipeline an account. No change in behaviour.
   - version: 1.0.3
     date: 2026-11-21
     notes: >-
