@@ -83,8 +83,8 @@ export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun
     copy(path.join(dist, item.file), path.join(hubDir, 'public', item.file));
     if (current?.file && current.file !== item.file) remove(path.join(hubDir, 'public', current.file));
     if (item.image) copy(path.join(dist, item.image), path.join(hubDir, 'public', item.image));
-    for (const shot of record.screenshots) {
-      copy(path.join(listingDir(item.type, item.identifier, root), shot.file), path.join(hubDir, 'public', shot.src));
+    for (const image of [...record.screenshots, ...(record.guide?.images ?? [])]) {
+      copy(path.join(listingDir(item.type, item.identifier, root), image.file), path.join(hubDir, 'public', image.src));
     }
     if (!dryRun) {
       const out = path.join(hubDir, 'generated', 'items', `${itemKey(item)}.json`);
