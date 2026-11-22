@@ -12,7 +12,7 @@ description: >
        Permissions, add the Bot Token Scopes chat:write, channels:read, groups:read,
        channels:history, groups:history, files:write, reactions:write, users:read,
        users:read.email. Install it to the workspace.
-    3. In ~/Tipeline/.env set SLACK_BOT_TOKEN=xoxb-…, SLACK_CHANNEL=<a test channel's
+    3. In ~/.tipeline/.env set SLACK_BOT_TOKEN=xoxb-…, SLACK_CHANNEL=<a test channel's
        name or ID> and SLACK_EMAIL=<your Slack email>.
     4. In Slack, invite the bot to that channel: /invite @yourbot
 author: Tipeline

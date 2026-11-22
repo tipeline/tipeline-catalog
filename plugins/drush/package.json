@@ -1,0 +1,9 @@
+{
+  "name": "tipeline-plugin-drush",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Drush commands, database dumps and file transfer for Drupal sites, for Tipeline.",
+  "main": "index.mjs",
+  "dependencies": {}
+}

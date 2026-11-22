@@ -6,7 +6,7 @@ description: |
   many there are, and a summary.
 
   Needs the Google Drive plugin (group googledrive) from the hub, Google OAuth2
-  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally
+  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally
   a global variable "googleDriveToken" (type OAuth Token) so you only sign in once. Subfolders are
   listed but not opened.
 author: Tipeline

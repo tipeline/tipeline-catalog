@@ -6,7 +6,7 @@ description: |
   plain values, the property names, how many rows there are, and a summary.
 
   Needs the Notion plugin (group notion) from the hub and an internal integration token in
-  NOTION_TOKEN (~/Tipeline/.env). Share the database with the integration in Notion
+  NOTION_TOKEN (~/.tipeline/.env). Share the database with the integration in Notion
   (••• → Connections). Other workflows can call it to read a database.
 author: Tipeline
 tags: [notion, database, table, rows, pages, records, tasks, data]

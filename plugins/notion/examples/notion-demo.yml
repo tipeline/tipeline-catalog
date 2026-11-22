@@ -13,7 +13,7 @@ description: >
     3. In Notion, make a test page, and inside it a database (Table) that keeps the
        default "Name" and "Tags" columns. On the page, ••• → Connections → add your
        integration (the database inside is shared with it too).
-    4. In ~/Tipeline/.env set NOTION_TOKEN=ntn_…, NOTION_PAGE=<the page's link> and
+    4. In ~/.tipeline/.env set NOTION_TOKEN=ntn_…, NOTION_PAGE=<the page's link> and
        NOTION_DATABASE=<the database's link>.
 author: Tipeline
 tags: [test, notion]

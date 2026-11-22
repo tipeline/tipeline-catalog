@@ -13,7 +13,7 @@ description: >
        Private Apps, or Development → Legacy apps) with the scopes
        crm.objects.contacts.read/write, crm.objects.companies.read/write,
        crm.objects.deals.read/write and crm.schemas.deals.read.
-    3. Put its access token in ~/Tipeline/.env as HUBSPOT_TOKEN=pat-….
+    3. Put its access token in ~/.tipeline/.env as HUBSPOT_TOKEN=pat-….
 author: Tipeline
 tags: [test, hubspot]
 

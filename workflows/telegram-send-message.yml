@@ -5,7 +5,7 @@ description: |
   message's id and date, and a summary.
 
   Needs the Telegram plugin (group telegram) from the hub and a bot token from @BotFather
-  in TELEGRAM_BOT_TOKEN (~/Tipeline/.env). A person must have pressed Start in the bot
+  in TELEGRAM_BOT_TOKEN (~/.tipeline/.env). A person must have pressed Start in the bot
   before it can message them; their chat id is in TELEGRAM_CHAT_ID if you set one. Other
   workflows can call it to send notifications.
 author: Tipeline
@@ -61,7 +61,7 @@ pipeline:
       params:
         code: |
           const id = String(chat || fallback || '').trim();
-          if (!id) throw new Error('Pass a chat id, or set TELEGRAM_CHAT_ID in ~/Tipeline/.env');
+          if (!id) throw new Error('Pass a chat id, or set TELEGRAM_CHAT_ID in ~/.tipeline/.env');
           return id;
         context:
           chat: '{{ chat }}'

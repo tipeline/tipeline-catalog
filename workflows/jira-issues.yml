@@ -6,7 +6,7 @@ description: |
   status, how many there are, and a summary.
 
   Needs the Jira plugin (group jira) from the hub, and JIRA_SITE_URL, JIRA_EMAIL and
-  JIRA_API_TOKEN in ~/Tipeline/.env (an API token from
+  JIRA_API_TOKEN in ~/.tipeline/.env (an API token from
   id.atlassian.com/manage-profile/security/api-tokens).
 author: Tipeline
 tags: [jira, issues, tickets, bugs, backlog, sprint, jql, atlassian, tasks]

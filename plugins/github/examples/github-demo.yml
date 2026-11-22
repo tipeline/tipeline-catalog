@@ -15,7 +15,7 @@ description: >
     3. Create a fine-grained token at https://github.com/settings/personal-access-tokens
        for that repository only, with repository permissions Issues, Contents, Actions
        and Workflows set to Read and write, and Pull requests set to Read.
-    4. In ~/Tipeline/.env set GITHUB_TOKEN=github_pat_… and GITHUB_REPO=<owner>/<name>.
+    4. In ~/.tipeline/.env set GITHUB_TOKEN=github_pat_… and GITHUB_REPO=<owner>/<name>.
 author: Tipeline
 tags: [test, github]
 

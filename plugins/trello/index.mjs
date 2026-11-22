@@ -3,13 +3,13 @@
  * add checklists to and delete cards, via the Trello REST API v1.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/trello. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/trello. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes an API key and a token (`apiKey`, `token`).
  * Create a Power-Up at https://trello.com/power-ups/admin, open its API key
  * page, copy the key, then follow the "Token" link there to authorize your
- * account and copy the token. Workflows read them from ~/Tipeline/.env as
+ * account and copy the token. Workflows read them from ~/.tipeline/.env as
  * {{ _env.TRELLO_API_KEY }} and {{ _env.TRELLO_TOKEN }}. They are sent in an
  * Authorization header, not the URL, so they don't end up in logs.
  *

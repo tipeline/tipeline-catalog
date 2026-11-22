@@ -43,6 +43,7 @@ scripts/                 check, sync, pack, publish
 | `airtable` | `airtable` | List (formula, view), get, create, update/upsert, delete records; bases and schema |
 | `discord` | `discord` | Webhook posts (embeds, files); bot messages, reactions, channels, threads |
 | `drupal` | `drupal` | Drupal content over JSON:API, plus any authorized API call |
+| `drush` | `drush` | Drush over SSH or locally: status, cache, updates, deploy, config, cron, security, logs, login links, database dumps, file transfer |
 | `excel` | `excel` | Read, find, append and update rows in OneDrive/SharePoint workbooks; create workbooks and sheets |
 | `github` | `github` | Issues and comments, pull requests, files, releases, Actions runs |
 | `gmail` | `gmail` | Send, reply, draft, search, read, label, trash, save attachments |
@@ -77,7 +78,7 @@ each one gets its first real run. Plugins move to this list once their demo
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| `drupal` | the other 21 plugins |
+| `drupal` | the other 22 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
@@ -94,7 +95,7 @@ lot.
 
 ## Getting a plugin into Tipeline
 
-Core loads plugins from `~/Tipeline/plugins/<folder>`. There are two ways to get one there.
+Core loads plugins from `~/.tipeline/plugins/<folder>`. There are two ways to get one there.
 
 ### A. Through the hub — tests exactly what people will get
 
@@ -112,7 +113,7 @@ Core loads plugins from `~/Tipeline/plugins/<folder>`. There are two ways to get
      `tipeline hub install plugin <hubId> google-docs`. Get the hub ID from
      `tipeline hub list`.
 
-   This unpacks the zip into `~/Tipeline/plugins/<id>`, replacing whatever was there, and
+   This unpacks the zip into `~/.tipeline/plugins/<id>`, replacing whatever was there, and
    runs `npm install` in it.
 3. Open **Plugins** and turn it on. New plugins always start turned off.
 4. Install the plugin's hub workflows the same way (**Hub → Workflows**, or
@@ -125,7 +126,7 @@ Core loads plugins from `~/Tipeline/plugins/<folder>`. There are two ways to get
    npm run sync -- google-docs        # one or more plugins
    npm run sync                       # all of them
    ```
-   This copies `plugins/<id>/` to `~/Tipeline/plugins/<id>`, without `examples/` and
+   This copies `plugins/<id>/` to `~/.tipeline/plugins/<id>`, without `examples/` and
    `test/`. Other files already in the target, like `node_modules`, are kept. It runs
    `npm install` when the plugin has dependencies and its package.json changed. It copies
    instead of symlinking because Core skips symlinked folders.
@@ -174,6 +175,7 @@ tipeline stop && tipeline start
 | `google-calendar-demo.yml` | nothing; it deletes its events |
 | `gmail-demo.yml` | a "Tipeline test draft …" in Drafts; the test emails go to the trash |
 | `drupal-demo.yml` | nothing; it deletes its content (needs a Drupal site, see its description) |
+| `drush-demo.yml` | a database dump in `examples/downloads/` and re-exported config files; use a test site (see its description) |
 | `telegram-demo.yml` | nothing; it deletes its messages |
 | `slack-demo.yml` | nothing; it deletes its messages and file |
 | `discord-demo.yml` | a "Tipeline test thread" (archives itself after an hour) |
@@ -306,7 +308,7 @@ step and passes `access_token` to every action as `accessToken`.
    **Test users**.
 4. **Credentials → Create credentials → OAuth client ID → Desktop app.** It allows the
    `http://localhost:3000/oauth2callback` redirect Tipeline uses.
-5. Put the client ID and secret in `~/Tipeline/.env`:
+5. Put the client ID and secret in `~/.tipeline/.env`:
    ```
    GOOGLE_CLIENT_ID=xxxxxxxx.apps.googleusercontent.com
    GOOGLE_CLIENT_SECRET=xxxxxxxx
@@ -346,7 +348,7 @@ like the Google ones: each workflow signs in with `api.auth` against
    **Accounts in any organizational directory and personal Microsoft accounts**, redirect
    URI platform **Web**, `http://localhost:3000/oauth2callback`.
 2. **Certificates & secrets → New client secret**. Copy its **Value** (shown once).
-3. Put the IDs in `~/Tipeline/.env`:
+3. Put the IDs in `~/.tipeline/.env`:
    ```
    MICROSOFT_CLIENT_ID=<Application (client) ID>
    MICROSOFT_CLIENT_SECRET=<the secret's Value>
@@ -372,7 +374,7 @@ Teams, Teams meeting links and free/busy need a work or school account; a free M
 
 ## Other services' credentials
 
-These plugins take their secret as a plain param; workflows read it from `~/Tipeline/.env`.
+These plugins take their secret as a plain param; workflows read it from `~/.tipeline/.env`.
 The names below are the ones the demos and hub workflows use.
 
 | Plugin | Variables | Where to get them |
@@ -389,6 +391,7 @@ The names below are the ones the demos and hub workflows use.
 | `stripe` | `STRIPE_SECRET_KEY` (`sk_test_…`) | Dashboard (Test mode) → Developers → API keys. |
 | `twilio` | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Twilio Console home page; `TWILIO_FROM` is your Twilio number. |
 | `drupal` | `DRUPAL_BASE_URL`, `DRUPAL_USER`, `DRUPAL_PASS` | The site root and a Drupal account. Enable the core JSON:API and HTTP Basic Authentication modules. Workflows join user + password with `api.basicAuth`. |
+| `drush` | `DRUSH_SSH_HOST`, `DRUSH_SSH_USER`, `DRUSH_SSH_KEY_PATH`, `DRUSH_PROJECT_DIR`, `DRUSH_SITE_URI` | No secret goes to the plugin: workflows open the connection with Core's `ssh.connect` (key file path, port 22) and pass it on. `DRUSH_PROJECT_DIR` is the Composer project on the server (with `vendor/bin/drush`); `DRUSH_SITE_URI` the site's address, for login links. |
 
 The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD_SERVER_ID`,
 `DISCORD_CHANNEL_ID`, `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
@@ -433,7 +436,7 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 | `npm run check` | Plugins load the way Core loads them; exports are complete; versions agree; params build into Core's schema; docs examples and every plugin step in a workflow pass that schema; apps only use hub workflows; `hub-release.json` names real items and releases what they need. |
 | `npm run check -- --cli` | Also runs `tipeline workflow validate` on every YAML (core steps, variables). Core must be running. |
 | `npm test` | Plugin and publishing unit tests. |
-| `npm run sync [-- <id> ...]` | Copies plugins into `~/Tipeline/plugins/<id>`. |
+| `npm run sync [-- <id> ...]` | Copies plugins into `~/.tipeline/plugins/<id>`. |
 | `npm run pack` | Builds `dist/hub/` (hub.json, plugin zips, workflows, apps, images) with sha256 checksums. |
 | `npm run publish:local` | Packs and merges into `~/Tipeline/hub`. `node scripts/publish.mjs --hub <dir> [--dry-run]` for another folder or a preview. |
 | `npm run publish:hub [-- <id> ...]` | Packs and writes the items on `hub-release.json` (new versions and page data) into `../tipeline-hub`; a full publish, only from `main`, removes the rest. `--dry-run`, `--hub <dir>`, or `TIPELINE_HUB_DIR`. Nothing goes live until it's merged there. |
@@ -470,7 +473,7 @@ this repo to your machine:
 - **New plugins start turned off.** Tipeline won't run a plugin until you turn it on under
   **Plugins**, so you can read it first.
 - **Plugins don't sign in or look for secrets.** Each action takes its credential as a
-  param, and the workflow decides where it comes from (`api.auth`, or `~/Tipeline/.env`).
+  param, and the workflow decides where it comes from (`api.auth`, or `~/.tipeline/.env`).
   A plugin only calls its own service's API.
 
 Found a security problem? Report it privately via **Security → Report a vulnerability** on

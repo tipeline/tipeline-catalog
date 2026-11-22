@@ -4,7 +4,7 @@
  * threads, via the Discord API v10.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/discord. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/discord. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth, two kinds:

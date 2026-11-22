@@ -9,9 +9,9 @@ description: >
     1. npm run sync in tipeline-catalog, then turn the Telegram plugin on.
     2. In Telegram, talk to @BotFather, send /newbot and copy the token.
     3. Open your bot in Telegram and press Start (a bot can't message you first).
-    4. Put TELEGRAM_BOT_TOKEN=<token> in ~/Tipeline/.env. Run this once: the first
+    4. Put TELEGRAM_BOT_TOKEN=<token> in ~/.tipeline/.env. Run this once: the first
        message's chatId in the "Read new messages" step is your TELEGRAM_CHAT_ID. Add
-       it to ~/Tipeline/.env too, and run again.
+       it to ~/.tipeline/.env too, and run again.
 author: Tipeline
 tags: [test, telegram]
 

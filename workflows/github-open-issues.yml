@@ -6,7 +6,7 @@ description: |
   there are, and a summary.
 
   Needs the GitHub plugin (group github) from the hub and a personal access token with
-  Issues (read) access in GITHUB_TOKEN (~/Tipeline/.env). Pull requests are left out.
+  Issues (read) access in GITHUB_TOKEN (~/.tipeline/.env). Pull requests are left out.
 author: Tipeline
 tags: [github, issues, bugs, tickets, backlog, repository, repo, open, tasks]
 

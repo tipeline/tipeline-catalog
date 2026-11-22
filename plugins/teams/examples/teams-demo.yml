@@ -10,9 +10,9 @@ description: >
   Setup:
     1. npm run sync in tipeline-catalog, then turn the Microsoft Teams plugin on.
     2. Register an app in https://entra.microsoft.com (see the Outlook demo for the
-       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/Tipeline/.env.
+       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/.tipeline/.env.
        Sign in with a work or school account; personal accounts have no Teams API.
-    3. In ~/Tipeline/.env set TEAMS_TEAM=<a test team's name>, TEAMS_CHANNEL=<a channel
+    3. In ~/.tipeline/.env set TEAMS_TEAM=<a test team's name>, TEAMS_CHANNEL=<a channel
        in it, e.g. General>, and optionally TEAMS_CHAT_TO=<a test colleague's email>.
     4. Optional: create a global variable "teamsToken" (type OAuth Token) so the sign-in
        is reused on the next run.

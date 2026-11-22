@@ -3,7 +3,7 @@
  * assign, comment on and delete issues, via the Jira Cloud REST API v3.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/jira. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/jira. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: Basic auth with your Atlassian email and an API token. Create the

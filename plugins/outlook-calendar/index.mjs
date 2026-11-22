@@ -4,7 +4,7 @@
  * times, via Microsoft Graph v1.0.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/outlook-calendar. No npm dependencies — everything
+ * to ~/.tipeline/plugins/outlook-calendar. No npm dependencies — everything
  * runs on Node's built-in fetch.
  *
  * Auth: this plugin does not perform OAuth itself. Run the built-in `api`

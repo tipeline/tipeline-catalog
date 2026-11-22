@@ -14,7 +14,7 @@ description: >
        accounts", redirect URI type Web, http://localhost:3000/oauth2callback. Under
        Certificates & secrets, make a client secret.
     3. Set MICROSOFT_CLIENT_ID (the Application ID) and MICROSOFT_CLIENT_SECRET (the
-       secret's Value) in ~/Tipeline/.env.
+       secret's Value) in ~/.tipeline/.env.
     4. Optional: create a global variable "outlookToken" (type OAuth Token) so the
        sign-in is reused on the next run.
 author: Tipeline

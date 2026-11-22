@@ -12,7 +12,7 @@ description: >
     1. npm run sync in tipeline-catalog, then turn the Stripe plugin on.
     2. In the Stripe Dashboard, switch to Test mode, open Developers → API keys and copy
        the secret key (sk_test_…).
-    3. Put it in ~/Tipeline/.env as STRIPE_SECRET_KEY=sk_test_….
+    3. Put it in ~/.tipeline/.env as STRIPE_SECRET_KEY=sk_test_….
 author: Tipeline
 tags: [test, stripe]
 
