@@ -1,0 +1,215 @@
+version: 1.0.0
+name: 'Test: Drush plugin'
+description: >
+  Runs every drush action on a Drupal site over SSH: reads the status, modules, config
+  differences, security updates and recent errors; rebuilds caches; runs cron, database
+  updates and drush deploy; exports and re-imports config; turns maintenance mode on and
+  off; makes a one-time login link; dumps the database, downloads the dump and uploads
+  it back to the server; and runs a raw read-only query.
+
+  Use a test or staging site, not production: config:export rewrites the config files
+  in the sync folder from the site, deploy imports them again, and visitors see the
+  maintenance page for a few seconds.
+
+  Leaves behind: the database dump in plugins/drush/examples/downloads/ (git ignores it;
+  it holds the site's data, so delete it when done) and the re-exported config files.
+  The dump and the uploaded copy are deleted from the server, and maintenance mode ends
+  turned off.
+
+  Setup:
+    1. npm run sync in tipeline-catalog, then turn the Drush plugin on.
+    2. The site must be a Composer project with Drush installed (vendor/bin/drush), and
+       the SSH user must be able to run it there.
+    3. In ~/.tipeline/.env set DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH (a
+       private key file; the port is 22), DRUSH_PROJECT_DIR (the project folder on the
+       server, the one with vendor/) and DRUSH_SITE_URI (e.g. https://staging.example.com).
+author: Tipeline
+tags: [test, drush, drupal]
+
+pipeline:
+  variables:
+    - { type: sshConnection, name: connection }
+    - { type: object, name: siteStatus, value: {} }
+    - { type: array, name: modules, value: [] }
+    - { type: array, name: configChanges, value: [] }
+    - { type: object, name: security, value: {} }
+    - { type: array, name: errors, value: [] }
+    - { type: object, name: updates, value: {} }
+    - { type: object, name: maintenanceOn, value: {} }
+    - { type: object, name: maintenanceOff, value: {} }
+    - { type: string, name: loginLink, value: '' }
+    - { type: object, name: dump, value: {} }
+    - { type: object, name: backupFile, value: {} }
+    - { type: object, name: uploaded, value: {} }
+    - { type: object, name: userCount, value: {} }
+
+  actions:
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ _env.DRUSH_SSH_HOST }}'
+          username: '{{ _env.DRUSH_SSH_USER }}'
+          privateKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+      destination: connection
+
+    - group: drush
+      name: status
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: siteStatus
+
+    - group: drush
+      name: listModules
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        status: enabled
+        noCore: true
+      destination: modules
+
+    - group: drush
+      name: configStatus
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: configChanges
+
+    - group: drush
+      name: securityCheck
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: security
+
+    - group: drush
+      name: watchdogShow
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        severity: Error
+        count: 10
+      destination: errors
+
+    - group: drush
+      name: cacheRebuild
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+
+    - group: drush
+      name: cronRun
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+
+    - group: drush
+      name: updateDb
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: updates
+
+    # Export first, so the import and deploy below change nothing on the site.
+    - group: drush
+      name: configExport
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+
+    - group: drush
+      name: configImport
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+
+    - group: drush
+      name: deploy
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+
+    - group: drush
+      name: maintenanceMode
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        mode: 'on'
+      destination: maintenanceOn
+
+    - group: drush
+      name: maintenanceMode
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        mode: 'off'
+      destination: maintenanceOff
+
+    - group: drush
+      name: userLogin
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        uri: '{{ _env.DRUSH_SITE_URI }}'
+        redirect: admin/reports/status
+      destination: loginLink
+
+    - group: drush
+      name: sqlDump
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: dump
+
+    - group: drush
+      name: download
+      params:
+        connection: '{= connection =}'
+        remotePath: '{{ dump.path }}'
+        localPath: downloads/
+        deleteRemote: true
+      destination: backupFile
+
+    - group: drush
+      name: upload
+      params:
+        connection: '{= connection =}'
+        localPath: '{{ backupFile.path }}'
+        remotePath: tipeline-test-upload.sql.gz
+      destination: uploaded
+
+    - group: ssh
+      name: exec
+      params:
+        connection: '{= connection =}'
+        command: rm -f tipeline-test-upload.sql.gz
+
+    - group: drush
+      name: run
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        command: 'sql:query'
+        args:
+          - 'SELECT COUNT(*) AS users FROM users_field_data'
+      destination: userCount
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: system
+      name: message
+      params:
+        text: >
+          Drupal {{ siteStatus.drupal-version }} ({{ siteStatus.db-status }}),
+          {{ modules | size }} contrib/custom modules, {{ configChanges | size }} config differences,
+          {% if security.secure %}no security advisories{% else %}{{ security.updates | size }} security advisories in {{ security.packages | size }} packages{% endif %},
+          {{ errors | size }} recent errors. Caches rebuilt, cron ran,
+          {{ updates.applied | size }} database updates, config exported, imported and deployed.
+          Maintenance mode went {{ maintenanceOn.maintenanceMode }} then {{ maintenanceOff.maintenanceMode }}.
+          Login link: {{ loginLink }}. Dumped the database ({{ dump.path }}), downloaded
+          {{ backupFile.size }} bytes to {{ backupFile.path }} and uploaded them back
+          ({{ uploaded.remotePath }}, deleted again). Users query said: {{ userCount.stdout }}.

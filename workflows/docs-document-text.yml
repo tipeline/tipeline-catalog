@@ -6,7 +6,7 @@ description: |
   questions about a document or pass its content to other workflows.
 
   Needs the Google Docs plugin (group googledocs) from the hub, Google OAuth2 credentials in
-  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally a global
+  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally a global
   variable "googleDocsToken" (type OAuth Token) so you only sign in once.
 author: Tipeline
 tags: [docs, google-docs, document, text, content, read, markdown, google]

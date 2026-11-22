@@ -12,7 +12,7 @@ description: >
        a new base's default table has both.
     3. At https://airtable.com/create/tokens create a token with data.records:read,
        data.records:write and schema.bases:read, with access to that base.
-    4. In ~/Tipeline/.env set AIRTABLE_TOKEN=pat… and AIRTABLE_BASE=<a link to the table,
+    4. In ~/.tipeline/.env set AIRTABLE_TOKEN=pat… and AIRTABLE_BASE=<a link to the table,
        copied from the address bar while it's open>.
 author: Tipeline
 tags: [test, airtable]

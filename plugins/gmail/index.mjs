@@ -3,7 +3,7 @@
  * and save attachments, via the Gmail API v1.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/gmail. No npm dependencies — messages are built as
+ * to ~/.tipeline/plugins/gmail. No npm dependencies — messages are built as
  * plain MIME text and sent with Node's built-in fetch.
  *
  * Auth: this plugin does not perform OAuth itself. Run the built-in `api`

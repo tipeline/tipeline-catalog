@@ -3,7 +3,7 @@
  * Sheet, plus create spreadsheets and add tabs, via the Sheets API v4.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/google-sheets. No npm dependencies — everything runs
+ * to ~/.tipeline/plugins/google-sheets. No npm dependencies — everything runs
  * on Node's built-in fetch.
  *
  * Auth: this plugin does not perform OAuth itself. Run the built-in `api`

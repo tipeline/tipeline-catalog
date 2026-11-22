@@ -3,7 +3,7 @@
  * files and folders via the Drive API v3.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/google-drive. No npm dependencies — everything runs
+ * to ~/.tipeline/plugins/google-drive. No npm dependencies — everything runs
  * on Node's built-in fetch.
  *
  * Auth: this plugin does not perform OAuth itself. Run the built-in `api`

@@ -23,21 +23,28 @@ Sibling folders the scripts expect next to this repo (`../<name>`):
 | `tipeline-hub/` | A **separate, private** project: the static Astro site for hub.tipeline.com, on Cloudflare. `publish:hub` writes into it; maintainer only. |
 | `tipeline-catalog/` | This repo. |
 
-User-side folders: `~/Tipeline/plugins/` (where Core loads plugins), `~/Tipeline/hub/` (a
-local_folder hub that `publish:local` writes to), `~/Tipeline/.env` (env vars read as
-`{{ _env.NAME }}`), `~/Tipeline/.database/tipeline.db` (SQLite, the user's real data).
+User-side folders. **Two homes, on purpose:** `~/.tipeline/` is Core's own folder and
+`~/Tipeline/` holds only the user's data, so there are no plugins in `~/Tipeline/`.
+
+| Path | What it is |
+|---|---|
+| `~/.tipeline/plugins/` | Where Core loads plugins (`npm run sync` and hub installs put them here) |
+| `~/.tipeline/.env` | Env vars read as `{{ _env.NAME }}` |
+| `~/.tipeline/.database/tipeline.db` | SQLite, the user's real data (back it up before touching it) |
+| `~/.tipeline/config.json`, `database.json`, `logs/` | Core settings and logs |
+| `~/Tipeline/` | The user's own files: workflows, and `hub/`, the local_folder hub `publish:local` writes to |
 
 ## Working here
 
 - **Never commit unless asked.** Making a branch and implementing is not a commit. Show the
   work first. Branch off `dev`; pull requests go against `dev`.
 - **Confirm before destructive or outward-facing steps.** Deleting files, overwriting
-  things in `~/Tipeline/`, editing the database, or pushing. Back up first (`sqlite3 …
+  things in `~/.tipeline/` or `~/Tipeline/`, editing the database, or pushing. Back up first (`sqlite3 …
   ".backup …"`, copy the folder) and say where the backup is.
 - **Say plainly what was only unit-tested** and what ran against the real service. Update
   README "Status" when a demo passes against a real account.
 - **Never put real credentials, account ids or personal data in the repo.** It's public.
-  Demos and workflows read secrets and test targets from `~/Tipeline/.env`.
+  Demos and workflows read secrets and test targets from `~/.tipeline/.env`.
 - Hub content goes **in this repo**, not in `tipeline/examples/`. Every new plugin gets
   published to the local hub (`npm run publish:local`), not just synced.
 - The UI says "workflow"; Core code and some CLI/YAML names still say "task" (hub item type
@@ -45,7 +52,7 @@ local_folder hub that `publish:local` writes to), `~/Tipeline/.env` (env vars re
 
 ## How Tipeline runs a plugin (facts from the tipeline repo)
 
-- `apps/core/src/plugin/PluginLoader.ts` scans `~/Tipeline/plugins/*/` for `index.mjs` or
+- `apps/core/src/plugin/PluginLoader.ts` scans `~/.tipeline/plugins/*/` for `index.mjs` or
   `index.js` and imports the default export. It must have `group` (string) and `actions`
   (object of async functions `(params, task) => result`).
 - Optional export keys: `name`, `description`, `author`, `version`, `image` (URL or path in
@@ -70,7 +77,7 @@ local_folder hub that `publish:local` writes to), `~/Tipeline/.env` (env vars re
   cache-busting, so a re-scan or hub update keeps the old module until
   `tipeline stop && tipeline start`. This is a Core bug, not fixed yet.
 - Hub plugin install (`apps/core/src/hub/HubSyncService.ts`): verifies the item's
-  `checksum` (`sha256:<hex>`), deletes `~/Tipeline/plugins/<identifier>`, unzips there
+  `checksum` (`sha256:<hex>`), deletes `~/.tipeline/plugins/<identifier>`, unzips there
   (flat: `index.mjs` at the zip root), runs `npm install` (needs `package.json`), loads it,
   and links it to the hub. Updates are offered only when the catalog `version` is higher.
 - Hub catalog item fields (`HubCatalogItem`): `type` (`task|app|plugin`), `identifier`,
@@ -129,7 +136,7 @@ local_folder hub that `publish:local` writes to), `~/Tipeline/.env` (env vars re
   (Calendars.ReadWrite), `oneDriveToken` and `excelToken` (Files.ReadWrite), `teamsToken`
   (Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Send Chat.ReadWrite); every list
   also has User.Read and offline_access. README "Microsoft sign-in" has the table.
-- Other services take their secret as a plain param read from `~/Tipeline/.env`; the
+- Other services take their secret as a plain param read from `~/.tipeline/.env`; the
   names are in README "Other services' credentials".
 - Hub workflows in `workflows/<id>.yml` (lowercase-dashes; the file name is the identifier),
   with `workflows/<id>.png` as the hub image (the logo of the plugin it uses).
@@ -152,7 +159,7 @@ Follow these steps in order; a plugin isn't done until all of them pass.
 2. **Name it.** Folder `plugins/<id>/`, lowercase with dashes (`google-sheets`). Group =
    the id without dashes (`googlesheets`); letters and digits only; not a core group
    (`getAvailableGroups()` in `@tipeline/schemas`) and not used by another plugin here or on
-   the user's machine (`sqlite3 ~/Tipeline/.database/tipeline.db 'select "group", path from plugin'`).
+   the user's machine (`sqlite3 ~/.tipeline/.database/tipeline.db 'select "group", path from plugin'`).
    If it clashes with something the user already has, ask before renaming anything.
 3. **Write `index.mjs`** in the shape below. Rules:
    - Every action is `async (params, task) => result`, validates its own required params
@@ -209,7 +216,7 @@ Skeleton (copy `plugins/google-sheets/index.mjs` for a complete real example):
  * <Service> plugin — <what it does, in one sentence>, via the <API name and version>.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/<id>. No npm dependencies.
+ * to ~/.tipeline/plugins/<id>. No npm dependencies.
  *
  * Auth: <what credential each action takes and how a workflow gets it>.
  *
@@ -332,7 +339,7 @@ Gotchas to plan for:
   accounts expose different features.
 
 Credentials for these: plugins take the secret as a plain param. Workflows read it from
-`~/Tipeline/.env` (`{{ _env.SLACK_BOT_TOKEN }}`, `TELEGRAM_BOT_TOKEN`, `GITHUB_TOKEN`,
+`~/.tipeline/.env` (`{{ _env.SLACK_BOT_TOKEN }}`, `TELEGRAM_BOT_TOKEN`, `GITHUB_TOKEN`,
 `NOTION_TOKEN`, `AIRTABLE_TOKEN`, `TRELLO_API_KEY` + `TRELLO_TOKEN`, `JIRA_SITE_URL` +
 `JIRA_EMAIL` + `JIRA_API_TOKEN`, `HUBSPOT_TOKEN`, `STRIPE_SECRET_KEY`, `TWILIO_ACCOUNT_SID` +
 `TWILIO_AUTH_TOKEN`). Added while building: `TELEGRAM_CHAT_ID`,
@@ -354,7 +361,7 @@ covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
 |---|---|
 | `npm run check [-- --cli] [-- --strict]` | Static validation using `../tipeline/packages/schemas/dist` (override with `TIPELINE_REPO`); `--cli` adds `tipeline workflow validate` per YAML (needs a running Core); `--strict` fails on warnings (CI uses it). Run before handing work back. |
 | `npm test` | Unit tests. |
-| `npm run sync [-- <id>…]` | Copy plugins into `~/Tipeline/plugins/`. |
+| `npm run sync [-- <id>…]` | Copy plugins into `~/.tipeline/plugins/`. |
 | `npm run pack` | Build `dist/hub/`. |
 | `npm run publish:local` | Pack + merge into `~/Tipeline/hub`. `--dry-run` via `node scripts/publish.mjs --hub <dir> --dry-run`. |
 | `npm run publish:hub [-- <id>…]` | Pack + write the items on `hub-release.json` (new versions and page data) into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs the private `tipeline-hub` repo), and only after the items were tested in Tipeline. |
@@ -364,13 +371,13 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 22 plugins (versions in each `index.mjs`) and 16 hub workflows, listed in README.md. No
+- 23 plugins (versions in each `index.mjs`) and 16 hub workflows, listed in README.md. No
   apps yet. `hub-release.json` lists only `drupal` (1.0.0), the first item released to
   hub.tipeline.com.
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **Only `drupal` has run against a real site** (tested by the maintainer, 2026-11-20); the
-  other 21, Google included, are unit-tested only. Expect fixes from their first real runs.
+  other 22, Google included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
 
 ## Open follow-ups

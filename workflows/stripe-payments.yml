@@ -6,7 +6,7 @@ description: |
   currency, how many there are, and a summary.
 
   Needs the Stripe plugin (group stripe) from the hub and a secret key in
-  STRIPE_SECRET_KEY (~/Tipeline/.env); a test key (sk_test_…) shows test payments.
+  STRIPE_SECRET_KEY (~/.tipeline/.env); a test key (sk_test_…) shows test payments.
 author: Tipeline
 tags: [stripe, payments, revenue, sales, charges, income, money, transactions]
 

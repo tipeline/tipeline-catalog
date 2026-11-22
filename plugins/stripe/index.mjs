@@ -3,14 +3,14 @@
  * subscriptions and refunds, via the Stripe API.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/stripe. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/stripe. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes a secret key as `secretKey`. Use a test-mode key
  * (sk_test_...) while building: Dashboard → Developers → API keys. A
  * restricted key (rk_...) with write access to Customers, Payment Links,
  * Products, Prices, Invoices and Refunds, and read access to the rest, also
- * works. Workflows read it from ~/Tipeline/.env as {{ _env.STRIPE_SECRET_KEY }}.
+ * works. Workflows read it from ~/.tipeline/.env as {{ _env.STRIPE_SECRET_KEY }}.
  *
  * Amounts: params take amounts in normal units (19.99), not cents, and
  * results give both: `amount` (19.99) and `amountCents` (1999). Zero-decimal

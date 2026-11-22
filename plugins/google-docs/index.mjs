@@ -4,7 +4,7 @@
  * find and replace, images), via the Docs API v1 and Drive API v3.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/google-docs. No npm dependencies — everything runs
+ * to ~/.tipeline/plugins/google-docs. No npm dependencies — everything runs
  * on Node's built-in fetch.
  *
  * Auth: this plugin does not perform OAuth itself. Run the built-in `api`

@@ -6,7 +6,7 @@ description: |
   records there are, and a summary.
 
   Needs the Airtable plugin (group airtable) from the hub and a personal access token
-  with data.records:read in AIRTABLE_TOKEN (~/Tipeline/.env). Other workflows can call it
+  with data.records:read in AIRTABLE_TOKEN (~/.tipeline/.env). Other workflows can call it
   to read a table. Each record has an _id for updating it.
 author: Tipeline
 tags: [airtable, table, records, rows, base, view, data, spreadsheet]

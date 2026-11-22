@@ -11,7 +11,7 @@ description: >
     1. npm run sync in tipeline-catalog, then turn the Google Docs plugin on.
     2. In Google Cloud Console, enable the Google Docs API and the Google Drive API and
        create OAuth2 credentials (Desktop app type).
-    3. Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in ~/Tipeline/.env.
+    3. Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in ~/.tipeline/.env.
     4. Optional: create a global variable "googleDocsToken" (type OAuth Token) so the sign-in is
        reused on the next run.
 

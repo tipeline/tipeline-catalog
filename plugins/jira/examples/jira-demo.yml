@@ -11,7 +11,7 @@ description: >
        has a "Done" status (a new Kanban or Scrum project does). You need permission to
        delete issues there; site admins have it.
     3. Create an API token at https://id.atlassian.com/manage-profile/security/api-tokens.
-    4. In ~/Tipeline/.env set JIRA_SITE_URL=https://<your-site>.atlassian.net,
+    4. In ~/.tipeline/.env set JIRA_SITE_URL=https://<your-site>.atlassian.net,
        JIRA_EMAIL=<your Atlassian email>, JIRA_API_TOKEN=<the token> and
        JIRA_PROJECT=<the project key, e.g. TEST>.
 author: Tipeline

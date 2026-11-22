@@ -4,7 +4,7 @@
  * via the Notion API (version 2026-03-11).
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/notion. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/notion. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes an internal integration token as `token`. Create
@@ -12,7 +12,7 @@
  * the Read, Update and Insert content capabilities, and copy its secret
  * (ntn_...). Then share each page or database with it: open it in Notion,
  * ••• → Connections → add the integration. Workflows read the token from
- * ~/Tipeline/.env as {{ _env.NOTION_TOKEN }}.
+ * ~/.tipeline/.env as {{ _env.NOTION_TOKEN }}.
  *
  * IDs: every page/database param takes the link from Notion's address bar
  * or "Copy link", or a bare ID. Databases hold one or more data sources (the
