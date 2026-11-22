@@ -33,7 +33,7 @@ plugins/<id>/            one plugin per folder; <id> is its hub identifier and i
   examples/*.yml         demo workflows that run every action against a real account — not published
 workflows/<id>.yml       hub workflows   (optional <id>.png next to it)
 apps/<id>.yml            hub apps        (workflows only as { hub: <workflow id> })
-listings/<plugins|workflows|apps>/<id>/   optional hub page extras: listing.yml + screenshots
+listings/<plugins|workflows|apps>/<id>/   optional hub page extras: listing.yml, guide.md, images
 hub-release.json         the release list: which items publish:hub puts on hub.tipeline.com
 scripts/                 check, sync, pack, publish
 ```
@@ -274,6 +274,13 @@ screenshots:
   - file: inbox.png
     caption: The search results
 ```
+
+For longer help, such as how to set up the service an item talks to, add a `guide.md` in the
+same folder (it doesn't need a `listing.yml`). Its first `# Heading` is the guide's title, and
+the rest is Markdown; raw HTML is dropped, so `<!-- comments -->` work as private notes.
+Images are ordinary Markdown images of files next to it (`![Extend page](extend.png)`);
+`publish:hub` copies them with the screenshots, and `check` rejects missing files, links to
+other sites and subfolders. `listings/plugins/drupal/guide.md` is an example.
 
 Home page text and collections live in `tipeline-hub`, not here.
 

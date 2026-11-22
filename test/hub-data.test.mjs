@@ -118,6 +118,47 @@ screenshots:
   assert.match(problems.join('\n'), /gone\.png/);
 });
 
+test('a guide gets its title from the heading and image links to where publish:hub puts them', async () => {
+  const { root, write } = fixture();
+  write('listings/plugins/acme/guide.md', `# Set up Acme
+
+Turn on the API.
+
+![The settings page](settings.png "Settings")
+![Logo](https://example.com/logo.png)
+`);
+  write('listings/plugins/acme/settings.png', 'png');
+  const acme = (await buildHubData(packed(), root)).find((r) => r.identifier === 'acme');
+  assert.equal(acme.guide.title, 'Set up Acme');
+  assert.match(acme.guide.markdown, /^Turn on the API\./);
+  assert.match(acme.guide.markdown, /!\[The settings page\]\(\/images\/screenshots\/plugin-acme\/settings\.png "Settings"\)/);
+  assert.deepEqual(acme.guide.images, [{ file: 'settings.png', src: 'images/screenshots/plugin-acme/settings.png' }]);
+  assert.equal((await buildHubData(packed(), root)).find((r) => r.identifier === 'flow').guide, null);
+
+  const problems = listingProblems('plugin', 'acme', root);
+  assert.deepEqual(problems, ['guide.md: image https://example.com/logo.png must be a file in the listing folder, not a link']);
+});
+
+test('a guide works without listing.yml and reports missing or nested images', () => {
+  const { root, write } = fixture();
+  write('listings/workflows/flow/guide.md', 'No heading.\n\n![a](gone.png)\n![b](shots/b.png)\n');
+  const problems = listingProblems('task', 'flow', root);
+  assert.deepEqual(problems, [
+    'guide.md: image file not found: gone.png',
+    'guide.md: image shots/b.png must sit next to guide.md (no folders)',
+  ]);
+});
+
+test('publishing copies guide images next to the screenshots', async () => {
+  const { root, dist, hubDir } = publishFixture();
+  fs.writeFileSync(path.join(root, 'listings/plugins/acme/guide.md'), '# Setup\n\n![Step](step.png)\n');
+  fs.writeFileSync(path.join(root, 'listings/plugins/acme/step.png'), 'png');
+  await publishToHub({ catalog: packed(), records: await buildHubData(packed(), root), dist, hubDir, root });
+  assert.ok(fs.existsSync(path.join(hubDir, 'public/images/screenshots/plugin-acme/step.png')));
+  const page = JSON.parse(fs.readFileSync(path.join(hubDir, 'generated/items/plugin-acme.json'), 'utf8'));
+  assert.equal(page.guide.title, 'Setup');
+});
+
 function publishFixture() {
   const { root } = fixture();
   const dist = path.join(root, 'dist');
