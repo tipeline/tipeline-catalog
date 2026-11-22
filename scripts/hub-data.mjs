@@ -17,6 +17,8 @@ const CAPABILITY_LABELS = {
   script: 'Runs a script',
 };
 const MAX_SOURCE_BYTES = 512 * 1024;
+// Markdown images: ![alt](file "optional title")
+const MARKDOWN_IMAGE = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g;
 
 /** listings/<plugins|workflows|apps>/<id>/ holds what isn't part of the release file. */
 export function listingDir(type, identifier, root = ROOT) {
@@ -27,8 +29,7 @@ export function listingDir(type, identifier, root = ROOT) {
 export function listingProblems(type, identifier, root = ROOT) {
   const dir = listingDir(type, identifier, root);
   const file = path.join(dir, 'listing.yml');
-  if (!fs.existsSync(file)) return [];
-  const listing = readYaml(file) ?? {};
+  const listing = fs.existsSync(file) ? readYaml(file) ?? {} : {};
   const problems = [];
   for (const key of Object.keys(listing)) {
     if (!LISTING_KEYS.has(key)) problems.push(`unknown field "${key}"`);
@@ -40,7 +41,51 @@ export function listingProblems(type, identifier, root = ROOT) {
   for (const shot of listing.screenshots ?? []) {
     if (!shot?.file || !fs.existsSync(path.join(dir, shot.file))) problems.push(`screenshot file not found: ${shot?.file}`);
   }
+  const guide = readGuide(dir);
+  if (guide !== null) {
+    if (!guide.trim()) problems.push('guide.md is empty');
+    for (const file of guideImages(guide)) {
+      if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(file)) problems.push(`guide.md: image ${file} must be a file in the listing folder, not a link`);
+      else if (file !== path.basename(file)) problems.push(`guide.md: image ${file} must sit next to guide.md (no folders)`);
+      else if (!fs.existsSync(path.join(dir, file))) problems.push(`guide.md: image file not found: ${file}`);
+    }
+  }
   return problems;
+}
+
+/** listings/…/<id>/guide.md, or null when the item has none. */
+function readGuide(dir) {
+  const file = path.join(dir, 'guide.md');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+}
+
+function guideImages(markdown) {
+  return [...markdown.matchAll(MARKDOWN_IMAGE)].map((match) => decodeURI(match[2]));
+}
+
+/**
+ * The guide for the hub page: the title from its leading "# Heading" (or "Guide"), the rest
+ * as Markdown with each image pointing at where publish:hub copies it.
+ */
+function guideRecord(dir, imageBase) {
+  const text = readGuide(dir);
+  if (text === null || !text.trim()) return null;
+  let markdown = text.replace(/^\uFEFF/, '').trim();
+  let title = 'Guide';
+  const heading = markdown.match(/^#\s+(.+?)\s*#*\s*(\n|$)/);
+  if (heading) {
+    title = heading[1];
+    markdown = markdown.slice(heading[0].length).trim();
+  }
+  const images = [];
+  markdown = markdown.replace(MARKDOWN_IMAGE, (whole, alt, file, imageTitle = '') => {
+    const name = decodeURI(file);
+    if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(name) || name !== path.basename(name)) return whole;
+    const src = `${imageBase}/${name}`;
+    if (!images.some((image) => image.file === name)) images.push({ file: name, src });
+    return `![${alt}](/${encodeURI(src)}${imageTitle})`;
+  });
+  return { title, markdown, images };
 }
 
 function readListing(type, identifier, root) {
@@ -169,6 +214,7 @@ export async function buildHubData(catalog, root = ROOT) {
   const records = [];
   for (const item of catalog.items) {
     const listing = readListing(item.type, item.identifier, root);
+    const imageBase = `images/screenshots/${item.type}-${item.identifier}`;
     const record = {
       type: item.type,
       identifier: item.identifier,
@@ -200,8 +246,9 @@ export async function buildHubData(catalog, root = ROOT) {
       screenshots: (listing.screenshots ?? []).map((shot) => ({
         file: shot.file,
         caption: shot.caption ?? '',
-        src: `images/screenshots/${item.type}-${item.identifier}/${path.basename(shot.file)}`,
+        src: `${imageBase}/${path.basename(shot.file)}`,
       })),
+      guide: guideRecord(listingDir(item.type, item.identifier, root), imageBase),
       repo: listing.repo ?? null,
       deprecated: listing.deprecated ?? null,
     };

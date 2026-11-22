@@ -3,7 +3,7 @@
  * Actions workflows, via the GitHub REST API (version 2026-03-10).
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/github. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/github. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes a personal access token as `token`. Create a
@@ -11,7 +11,7 @@
  * for the repositories it should reach, with these repository permissions:
  * Issues (read/write), Pull requests (read), Contents (read/write), Actions
  * (read/write); Metadata (read) is added automatically. Workflows read it
- * from ~/Tipeline/.env as {{ _env.GITHUB_TOKEN }}.
+ * from ~/.tipeline/.env as {{ _env.GITHUB_TOKEN }}.
  *
  * Repositories and issues: `repo` takes "owner/name" or the repository's URL.
  * `issue` takes a number, or an issue/pull request URL (which carries the

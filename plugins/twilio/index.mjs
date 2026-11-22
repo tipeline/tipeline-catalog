@@ -4,12 +4,12 @@
  * (2010-04-01).
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/twilio. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/twilio. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes the Account SID and Auth Token from the Twilio
  * Console home page (`accountSid`, `authToken`). Workflows read them from
- * ~/Tipeline/.env as {{ _env.TWILIO_ACCOUNT_SID }} and
+ * ~/.tipeline/.env as {{ _env.TWILIO_ACCOUNT_SID }} and
  * {{ _env.TWILIO_AUTH_TOKEN }}. An API key works too: pass its SID (SK...)
  * as `apiKeySid` and its secret as `authToken`.
  *

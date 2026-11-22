@@ -3,13 +3,13 @@
  * and list bases and their tables, via the Airtable Web API v0.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/airtable. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/airtable. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes a personal access token as `token`. Create one at
  * https://airtable.com/create/tokens with the scopes data.records:read,
  * data.records:write and schema.bases:read, and give it access to the bases
- * it should reach. Workflows read it from ~/Tipeline/.env as
+ * it should reach. Workflows read it from ~/.tipeline/.env as
  * {{ _env.AIRTABLE_TOKEN }}.
  *
  * Bases and tables: `base` takes the base ID (app...) or any Airtable link

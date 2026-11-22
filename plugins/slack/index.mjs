@@ -4,7 +4,7 @@
  * the Slack Web API.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/slack. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/slack. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes a bot token (xoxb-...) as `botToken`. Create an
@@ -12,7 +12,7 @@
  * Permissions, install it to the workspace and copy the Bot User OAuth Token:
  *   chat:write, channels:read, groups:read, channels:history, groups:history,
  *   files:write, reactions:write, users:read, users:read.email
- * Workflows read it from ~/Tipeline/.env as {{ _env.SLACK_BOT_TOKEN }}.
+ * Workflows read it from ~/.tipeline/.env as {{ _env.SLACK_BOT_TOKEN }}.
  * The bot must be invited to a channel (/invite @yourbot) to post or read there.
  *
  * Channels and messages: `channel` takes an ID (C0123...), a name ("#general"

@@ -10,15 +10,15 @@ description: >
   Setup:
     1. npm run sync in tipeline-catalog, then turn the Discord plugin on.
     2. Webhook: in a test channel, Edit Channel → Integrations → Webhooks → New Webhook →
-       Copy Webhook URL. Put it in ~/Tipeline/.env as DISCORD_WEBHOOK_URL.
+       Copy Webhook URL. Put it in ~/.tipeline/.env as DISCORD_WEBHOOK_URL.
     3. Bot: at https://discord.com/developers/applications create an application, open
-       Bot, Reset Token, and put it in ~/Tipeline/.env as DISCORD_BOT_TOKEN. Turn on
+       Bot, Reset Token, and put it in ~/.tipeline/.env as DISCORD_BOT_TOKEN. Turn on
        Message Content Intent on the same page.
     4. Invite the bot: OAuth2 → URL Generator, scope "bot", permissions View Channels,
        Send Messages, Read Message History, Add Reactions, Attach Files, Create Public
        Threads, Send Messages in Threads, Manage Messages. Open the URL and pick your server.
     5. Turn on Developer Mode (User Settings → Advanced), then Copy Server ID and the test
-       channel's Copy Channel ID into ~/Tipeline/.env as DISCORD_SERVER_ID and
+       channel's Copy Channel ID into ~/.tipeline/.env as DISCORD_SERVER_ID and
        DISCORD_CHANNEL_ID.
 author: Tipeline
 tags: [test, discord]

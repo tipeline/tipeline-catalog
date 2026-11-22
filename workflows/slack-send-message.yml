@@ -5,7 +5,7 @@ description: |
   reply in a thread. Returns the message's link and timestamp, and a summary.
 
   Needs the Slack plugin (group slack) from the hub and a bot token in SLACK_BOT_TOKEN
-  (~/Tipeline/.env), from a Slack app with the chat:write and channels:read scopes. Invite
+  (~/.tipeline/.env), from a Slack app with the chat:write and channels:read scopes. Invite
   the bot to the channel first (/invite @yourbot). Other workflows can call it to send
   notifications.
 author: Tipeline

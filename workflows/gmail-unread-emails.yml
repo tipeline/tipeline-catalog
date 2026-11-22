@@ -6,7 +6,7 @@ description: |
   are, and a summary.
 
   Needs the Gmail plugin (group gmail) from the hub, Google OAuth2 credentials in
-  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally a global
+  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally a global
   variable "gmailToken" (type OAuth Token) so you only sign in once.
 author: Tipeline
 tags: [gmail, email, inbox, unread, mail, messages, google]

@@ -10,7 +10,7 @@ description: >
   Setup:
     1. npm run sync in tipeline-catalog, then turn the OneDrive plugin on.
     2. Register an app in https://entra.microsoft.com (see the Outlook demo for the
-       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/Tipeline/.env.
+       steps) and set MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET in ~/.tipeline/.env.
     3. Optional: create a global variable "oneDriveToken" (type OAuth Token) so the
        sign-in is reused on the next run.
 author: Tipeline

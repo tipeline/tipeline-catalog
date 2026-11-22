@@ -6,7 +6,7 @@ description: |
   are, and a summary.
 
   Needs the Outlook plugin (group outlook) from the hub, a Microsoft app registration in
-  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/Tipeline/.env), and optionally a global
+  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/.tipeline/.env), and optionally a global
   variable "outlookToken" (type OAuth Token) so you only sign in once. Works with
   outlook.com and Microsoft 365 accounts.
 author: Tipeline

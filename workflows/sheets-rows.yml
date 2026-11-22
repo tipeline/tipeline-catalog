@@ -6,7 +6,7 @@ description: |
   Other workflows can call it to read a sheet.
 
   Needs the Google Sheets plugin (group googlesheets) from the hub, Google OAuth2
-  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally
+  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally
   a global variable "googleSheetsToken" (type OAuth Token) so you only sign in once. Each row has a
   _row field with its row number in the sheet.
 author: Tipeline

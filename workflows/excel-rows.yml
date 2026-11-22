@@ -6,7 +6,7 @@ description: |
   there are, and a summary. Other workflows can call it to read a workbook.
 
   Needs the Excel plugin (group excel) from the hub, a Microsoft app registration in
-  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/Tipeline/.env), and optionally a global
+  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/.tipeline/.env), and optionally a global
   variable "excelToken" (type OAuth Token) so you only sign in once. Each row has a _row
   field with its row number in the sheet.
 author: Tipeline

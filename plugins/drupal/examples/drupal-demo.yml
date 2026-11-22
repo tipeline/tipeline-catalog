@@ -11,7 +11,7 @@ description: >
     2. On the Drupal site, enable the core JSON:API and HTTP Basic Authentication modules
        (admin/modules), and in admin/config/services/jsonapi allow all operations (create,
        read, update, delete). The site needs the "article" content type (standard profile).
-    3. In ~/Tipeline/.env set DRUPAL_BASE_URL (the site root, e.g. https://example.com),
+    3. In ~/.tipeline/.env set DRUPAL_BASE_URL (the site root, e.g. https://example.com),
        DRUPAL_USER and DRUPAL_PASS (an account that can create and delete articles).
 author: Tipeline
 tags: [test, drupal]

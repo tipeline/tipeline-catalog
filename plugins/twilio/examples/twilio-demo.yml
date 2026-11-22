@@ -12,7 +12,7 @@ description: >
        mobile under Phone Numbers → Verified Caller IDs.
     3. WhatsApp: Console → Messaging → Try it out → Send a WhatsApp message, and send the
        join code from your phone to +14155238886.
-    4. In ~/Tipeline/.env set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (Console home page),
+    4. In ~/.tipeline/.env set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (Console home page),
        TWILIO_FROM=<your Twilio number> and TWILIO_TO=<your verified mobile>, both like
        +14155550123.
 author: Tipeline

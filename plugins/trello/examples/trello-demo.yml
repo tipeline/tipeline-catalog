@@ -11,7 +11,7 @@ description: >
     2. Make a test board with at least two lists (a new board has To Do, Doing, Done).
     3. Create a Power-Up at https://trello.com/power-ups/admin, open API key, copy the
        key, then click the Token link next to it and allow access to copy the token.
-    4. In ~/Tipeline/.env set TRELLO_API_KEY, TRELLO_TOKEN and TRELLO_BOARD=<the board's link>.
+    4. In ~/.tipeline/.env set TRELLO_API_KEY, TRELLO_TOKEN and TRELLO_BOARD=<the board's link>.
 author: Tipeline
 tags: [test, trello]
 

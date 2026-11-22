@@ -3,12 +3,12 @@
  * read what people sent to the bot, via the Telegram Bot API.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/telegram. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/telegram. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes the bot's token as `botToken`. Create a bot by
  * talking to @BotFather in Telegram (/newbot) and copy the token it gives you
- * (123456789:AA...). Workflows read it from ~/Tipeline/.env as
+ * (123456789:AA...). Workflows read it from ~/.tipeline/.env as
  * {{ _env.TELEGRAM_BOT_TOKEN }}.
  *
  * Chats: a bot can only message a person after that person has sent it a

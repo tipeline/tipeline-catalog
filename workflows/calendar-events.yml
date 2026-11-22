@@ -6,7 +6,7 @@ description: |
   are, and a summary of the busiest days.
 
   Needs the Google Calendar plugin (group googlecalendar) from the hub, Google OAuth2
-  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/Tipeline/.env), and optionally
+  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally
   a global variable "googleCalendarToken" (type OAuth Token) so you only sign in once. Events you
   declined are left out.
 author: Tipeline

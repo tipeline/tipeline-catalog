@@ -3,7 +3,7 @@
  * Drupal's core JSON:API module, plus a generic authorized "API Call" action.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder to
- * ~/Tipeline/plugins/drupal. No npm dependencies.
+ * ~/.tipeline/plugins/drupal. No npm dependencies.
  *
  * Requirements on the Drupal site: the core JSON:API module must be enabled
  * (admin/modules), plus whatever module provides your auth scheme.
@@ -346,7 +346,7 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.3',
+  version: '1.0.4',
   image: 'image.png',
 
   actions: {

@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-22
+    notes: >-
+      First release. Runs Drush on a Drupal site over SSH or on this computer: site status,
+      cache rebuild, database updates, drush deploy, config export and import, cron,
+      modules, security updates, recent log errors, one-time login links, maintenance
+      mode, database dumps, and file upload and download.

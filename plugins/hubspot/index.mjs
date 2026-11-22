@@ -4,7 +4,7 @@
  * via the HubSpot CRM API (date version 2026-09).
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
- * to ~/Tipeline/plugins/hubspot. No npm dependencies — everything runs on
+ * to ~/.tipeline/plugins/hubspot. No npm dependencies — everything runs on
  * Node's built-in fetch.
  *
  * Auth: every action takes a private app access token as `token` (no OAuth).
@@ -12,7 +12,7 @@
  * apps → Private app) → Create, with the scopes crm.objects.contacts.read/
  * write, crm.objects.companies.read/write, crm.objects.deals.read/write and
  * crm.schemas.deals.read. Copy the access token (pat-...). Workflows read it
- * from ~/Tipeline/.env as {{ _env.HUBSPOT_TOKEN }}.
+ * from ~/.tipeline/.env as {{ _env.HUBSPOT_TOKEN }}.
  *
  * Properties: records come out and go in as plain properties by their
  * internal name (firstname, lastname, email, phone, company, dealname,
