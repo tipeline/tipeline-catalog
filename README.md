@@ -78,7 +78,7 @@ each one gets its first real run. Plugins move to this list once their demo
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| `drupal` | the other 22 plugins |
+| `drupal`, `drush` | the other 21 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
