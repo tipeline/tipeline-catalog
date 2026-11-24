@@ -67,7 +67,8 @@ scripts/                 check, sync, pack, publish
 Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-folder-files`,
 `docs-from-template`, `docs-document-text`, `outlook-unread-emails`, `excel-rows`,
 `slack-send-message`, `telegram-send-message`, `github-open-issues`, `notion-database-rows`,
-`airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`.
+`airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`, `drupal-login-link`,
+`drupal-health-summary`.
 
 ## Status
 
@@ -398,7 +399,10 @@ The names below are the ones the demos and hub workflows use.
 | `stripe` | `STRIPE_SECRET_KEY` (`sk_test_…`) | Dashboard (Test mode) → Developers → API keys. |
 | `twilio` | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Twilio Console home page; `TWILIO_FROM` is your Twilio number. |
 | `drupal` | `DRUPAL_BASE_URL`, `DRUPAL_USER`, `DRUPAL_PASS` | The site root and a Drupal account. Enable the core JSON:API and HTTP Basic Authentication modules. Workflows join user + password with `api.basicAuth`. |
-| `drush` | `DRUSH_SSH_HOST`, `DRUSH_SSH_USER`, `DRUSH_SSH_KEY_PATH`, `DRUSH_PROJECT_DIR`, `DRUSH_SITE_URI` | No secret goes to the plugin: workflows open the connection with Core's `ssh.connect` (key file path, port 22) and pass it on. `DRUSH_PROJECT_DIR` is the Composer project on the server (with `vendor/bin/drush`); `DRUSH_SITE_URI` the site's address, for login links. |
+| `drush` | `DRUSH_SSH_HOST`, `DRUSH_SSH_USER`, `DRUSH_SSH_KEY_PATH`, `DRUSH_SSH_PASSPHRASE` (only for a key with a passphrase), `DRUSH_PROJECT_DIR`, `DRUSH_SITE_URI` | No secret goes to the plugin: workflows open the connection with Core's `ssh.connect` (key file path, port 22) and pass it on. `DRUSH_PROJECT_DIR` is the Composer project on the server (with `vendor/bin/drush`); `DRUSH_SITE_URI` the site's address, for login links and the health summary's page and certificate checks. |
+
+Hub workflows that send email use Core's `email` action with `SMTP_HOST`, `SMTP_PORT`
+(587, STARTTLS), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 
 The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD_SERVER_ID`,
 `DISCORD_CHANNEL_ID`, `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
