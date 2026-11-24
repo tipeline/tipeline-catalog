@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-24
+    notes: >-
+      First release. Sums up a Drupal site's health in one message: Drush status, status
+      report errors, errors logged in the last 24 hours, queue backlog, last cron run, TLS
+      certificate expiry and home page response time. Raises an alert in Tipeline when
+      something is wrong and can email the summary.
