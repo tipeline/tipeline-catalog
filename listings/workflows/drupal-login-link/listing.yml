@@ -1,0 +1,7 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-24
+    notes: >-
+      First release. Makes a one-time Drupal login link with Drush for the account with a
+      given email address and emails it to that address only. The link never shows in the
+      run's results.

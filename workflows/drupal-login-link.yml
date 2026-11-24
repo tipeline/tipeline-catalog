@@ -1,0 +1,139 @@
+version: 1.0.0
+name: 'Drupal: One-time login link for a user, sent by email'
+description: |
+  Makes a one-time login link for the Drupal user with a given email address and emails it to that address, so it never shows up in a chat, a ticket or the run's results. Returns the account's user name and a summary; the link itself stays hidden.
+
+  For support: someone is locked out or lost their password. The link works once and expires after a day (Drupal's default). It only ever goes to the account's own email address. Drush refuses blocked accounts.
+
+  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. In ~/.tipeline/.env set DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH (and DRUSH_SSH_PASSPHRASE if the key has one), DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/) and DRUSH_SITE_URI (the site's address, e.g. https://example.com), plus SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM for the email.
+author: Tipeline
+tags: [drupal, drush, login, log-in, one-time, link, password, reset, locked-out, access, support, user, account, email]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: email
+      label: Email address
+      description: The email address of the Drupal account, e.g. jane@example.com. The link is sent there.
+      value: ''
+      required: true
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: Which account the link is for and where it was sent. Never the link itself.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: account
+      label: Account
+      description: The Drupal user name the link logs in as.
+      value: ''
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: found, value: {}, visibility: private }
+    - { type: string, name: loginLink, value: '', secret: true, visibility: private }
+
+  actions:
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ _env.DRUSH_SSH_HOST }}'
+          username: '{{ _env.DRUSH_SSH_USER }}'
+          privateKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    # Prints the user name, or fails when no account has this email. On failure
+    # the workflow carries on, so the connection is closed before it stops.
+    - group: drush
+      name: run
+      label: Find the account
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        uri: '{{ _env.DRUSH_SITE_URI }}'
+        command: 'user:information'
+        args:
+          - '--mail={{ email }}'
+          - '--fields=name'
+          - '--format=string'
+      destination: found
+      onError: continue
+
+    # Only with a user name: without one, user:login would log in as user 1.
+    - group: flow
+      name: ifConditional
+      label: Make the link
+      params:
+        firstOperand: '{{ found.stdout | strip }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: drush
+            name: userLogin
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+              uri: '{{ _env.DRUSH_SITE_URI }}'
+              name: '{{ found.stdout | strip }}'
+            destination: loginLink
+
+    # No account with this email: close the connection and end the run as failed.
+    - group: flow
+      name: elseConditional
+      label: No account found
+      params:
+        actions:
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: flow
+            name: fail
+            params:
+              message: 'No account on the site has the email address {{ email }}.'
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: email
+      name: send
+      label: Email the link
+      params:
+        host: '{{ _env.SMTP_HOST }}'
+        port: '{{ _env.SMTP_PORT }}'
+        user: '{{ _env.SMTP_USER }}'
+        pass: '{{ _env.SMTP_PASS }}'
+        from: '{{ _env.SMTP_FROM }}'
+        to: '{{ email }}'
+        subject: 'Your login link for {{ _env.DRUSH_SITE_URI }}'
+        text: |
+          Hello,
+
+          Here is a one-time link to log in to {{ _env.DRUSH_SITE_URI }} as {{ found.stdout | strip }}:
+
+          {{ loginLink }}
+
+          It works once and expires after a day. Don't forward it: anyone with the link can log in as you. If you didn't ask for it, you can ignore this email.
+
+    - group: variable
+      name: set
+      params:
+        name: account
+        value: '{{ found.stdout | strip }}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: 'Sent a one-time login link for **{{ found.stdout | strip }}** to {{ email }}. It works once and expires after a day.'
