@@ -18,7 +18,7 @@ tags: [test, microsoft, outlook, calendar]
 
 pipeline:
   variables:
-    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: oauthToken, name: microsoftToken, visibility: private }
     - { type: object, name: days, value: {} }
     - { type: array, name: calendars, value: [] }
     - { type: object, name: meeting, value: {} }

@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Sheets: Rows from a Google Sheet'
 description: |
   Reads the rows of one tab of a Google Sheet, using its first row as column names.
@@ -60,7 +60,7 @@ pipeline:
       output: true
 
     # Working data
-    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
     - { type: object, name: info, value: {}, visibility: private }
     - { type: object, name: result, value: {}, visibility: private }
 

@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Docs: Text of a Google Doc'
 description: |
   Reads a Google Doc and returns its title, its text as Markdown (headings, lists, tables
@@ -52,7 +52,7 @@ pipeline:
       output: true
 
     # Working data
-    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
     - { type: object, name: doc, value: {}, visibility: private }
 
   actions:

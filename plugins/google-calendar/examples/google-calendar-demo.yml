@@ -18,7 +18,7 @@ tags: [test, google, calendar]
 
 pipeline:
   variables:
-    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
     - { type: string, name: tomorrow, value: '' }
     - { type: array, name: calendars, value: [] }
     - { type: object, name: meeting, value: {} }

@@ -162,7 +162,13 @@ for (const dir of pluginDirs()) {
     if (!actionNames.includes(name)) error(where, `cacheable lists "${name}", which is not an action`);
   }
 
-  pluginGroups.set(group, { where, identifier: path.basename(dir), actions: new Set(actionNames), schemas: actionSchemas });
+  pluginGroups.set(group, {
+    where,
+    identifier: path.basename(dir),
+    actions: new Set(actionNames),
+    schemas: actionSchemas,
+    returns: definition.returns ?? {},
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -180,11 +186,48 @@ function collectSteps(node, out = []) {
   return out;
 }
 
+/** An action's declared return type, the way Core's declaredReturnType works it out. */
+function returnTypeOf(step) {
+  const plugin = pluginGroups.get(step.group);
+  if (plugin) return plugin.returns[step.name];
+  try {
+    return schemas?.getValidation(step.group, step.name, 'runtime')?.returns;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every variable declared anywhere in a pipeline (top level and inside blocks). */
+function collectVariables(node, out = []) {
+  if (Array.isArray(node)) {
+    node.forEach((child) => collectVariables(child, out));
+  } else if (node && typeof node === 'object') {
+    if (Array.isArray(node.variables)) {
+      for (const v of node.variables) if (v && typeof v.name === 'string') out.push(v);
+    }
+    Object.entries(node).forEach(([key, child]) => key !== 'variables' && collectVariables(child, out));
+  }
+  return out;
+}
+
 /** Checks a workflow's steps; returns the identifiers of the catalog plugins it uses. */
 function checkSteps(where, doc) {
   const used = new Set();
+  // Declared variable types, for the destination check Core makes before each step
+  // (pipeline/Block.ts assertDestinationType): a step fails if its destination's
+  // type isn't the action's declared return type.
+  const variableTypes = new Map();
+  for (const variable of collectVariables(doc.pipeline ?? {})) variableTypes.set(variable.name, variable.type);
   for (const step of collectSteps(doc.pipeline?.actions ?? [])) {
     const at = `${where} ${step.group}.${step.name}`;
+    const destination = step.destination;
+    if (typeof destination === 'string' && destination && !destination.startsWith('_global.')) {
+      const expected = returnTypeOf(step);
+      const found = variableTypes.get(destination);
+      if (expected && expected !== 'any' && found && found !== expected) {
+        error(at, `destination "${destination}" must be declared with type "${expected}" (found "${found}")`);
+      }
+    }
     const plugin = pluginGroups.get(step.group);
     if (plugin) {
       used.add(plugin.identifier);

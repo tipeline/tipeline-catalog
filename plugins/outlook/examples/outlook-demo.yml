@@ -22,7 +22,7 @@ tags: [test, microsoft, outlook, email]
 
 pipeline:
   variables:
-    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: oauthToken, name: microsoftToken, visibility: private }
     - { type: string, name: stamp, value: '' }
     - { type: object, name: me, value: {} }
     - { type: array, name: folders, value: [] }

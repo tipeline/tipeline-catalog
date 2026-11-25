@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Excel: Rows from an Excel workbook'
 description: |
   Reads the rows of one sheet of an Excel workbook in OneDrive or SharePoint, using its
@@ -60,7 +60,7 @@ pipeline:
       output: true
 
     # Working data
-    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: oauthToken, name: microsoftToken, visibility: private }
     - { type: object, name: info, value: {}, visibility: private }
     - { type: object, name: result, value: {}, visibility: private }
 

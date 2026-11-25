@@ -18,7 +18,7 @@ tags: [test, microsoft, onedrive, files]
 
 pipeline:
   variables:
-    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: oauthToken, name: microsoftToken, visibility: private }
     - { type: string, name: stamp, value: '' }
     - { type: object, name: folder, value: {} }
     - { type: object, name: subfolder, value: {} }

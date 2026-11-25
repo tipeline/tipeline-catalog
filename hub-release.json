@@ -1,5 +1,5 @@
 {
-  "plugins": ["drupal", "drush"],
+  "plugins": ["drupal", "drush", "google-drive"],
   "workflows": ["drupal-login-link", "drupal-health-summary"],
   "apps": []
 }

@@ -17,7 +17,7 @@ tags: [test, microsoft, excel, spreadsheet]
 
 pipeline:
   variables:
-    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: oauthToken, name: microsoftToken, visibility: private }
     - { type: string, name: stamp, value: '' }
     - { type: object, name: workbook, value: {} }
     - { type: object, name: appended, value: {} }

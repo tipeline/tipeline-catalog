@@ -373,17 +373,18 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 - 23 plugins (versions in each `index.mjs`) and 18 hub workflows, listed in README.md. No
   apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
-  its setup guide), `drush` (1.0.0, 2026-11-22) and the workflows `drupal-login-link` and
-  `drupal-health-summary` (1.0.0, 2026-11-24).
+  its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` (1.0.0, 2026-11-24) and the
+  workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
-- **Only `drupal` and `drush` have run against a real site** (tested by the maintainer,
-  2026-11-20 and 2026-11-22); the other 21, Google included, are unit-tested only. Expect fixes from their first real runs.
+- **Only `drupal`, `drush` and `google-drive` have run against the real service** (tested by
+  the maintainer, 2026-11-20, 2026-11-22 and 2026-11-24); the other 20, the other Google
+  plugins included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
 
 ## Open follow-ups
 
-- Run every other demo against a real account and fix what breaks (Google ones too).
+- Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials

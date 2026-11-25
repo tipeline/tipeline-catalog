@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Docs: New document from a Google Docs template'
 description: |
   Makes a new Google Doc from a template document by filling in its {{ placeholders }},
@@ -66,7 +66,7 @@ pipeline:
       output: true
 
     # Working data
-    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
     - { type: object, name: doc, value: {}, visibility: private }
 
   actions:
