@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-24
+    notes: >-
+      First release. Works with Google Drive files and folders: list, get details, upload
+      (optionally converted to Google Docs, Sheets or Slides), download or export, create
+      folders, move, copy, rename, share, and move to the trash. Takes file and folder URLs
+      as well as IDs, and includes shared drives.
