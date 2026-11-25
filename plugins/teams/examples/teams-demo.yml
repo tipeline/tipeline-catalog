@@ -21,7 +21,7 @@ tags: [test, microsoft, teams, chat]
 
 pipeline:
   variables:
-    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: oauthToken, name: microsoftToken, visibility: private }
     - { type: array, name: myTeams, value: [] }
     - { type: array, name: channels, value: [] }
     - { type: object, name: posted, value: {} }

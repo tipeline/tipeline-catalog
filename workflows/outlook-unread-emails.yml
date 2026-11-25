@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Outlook: Unread emails from the last few days'
 description: |
   Unread emails in your Outlook inbox from the last few days, optionally only from one
@@ -52,7 +52,7 @@ pipeline:
       output: true
 
     # Working data
-    - { type: object, name: microsoftToken, value: {}, visibility: private }
+    - { type: oauthToken, name: microsoftToken, visibility: private }
     - { type: string, name: since, value: '', visibility: private }
     - { type: array, name: found, value: [], visibility: private }
     - { type: object, name: result, value: {}, visibility: private }
