@@ -19,7 +19,7 @@ tags: [test, google, drive]
 
 pipeline:
   variables:
-    - { type: object, name: googleToken, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
     - { type: string, name: stamp, value: '' }
     - { type: object, name: folder, value: {} }
     - { type: object, name: subfolder, value: {} }
