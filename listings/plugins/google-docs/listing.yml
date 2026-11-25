@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-24
+    notes: >-
+      First release. Creates Google Docs from Markdown, HTML or plain text, reads them back
+      as text, Markdown or HTML, replaces or appends content, finds and replaces text, fills
+      in template documents, inserts images, exports to PDF, Word and other formats, and
+      offers raw batchUpdate requests. Takes document and folder URLs as well as IDs.
