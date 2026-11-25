@@ -373,13 +373,13 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 - 23 plugins (versions in each `index.mjs`) and 18 hub workflows, listed in README.md. No
   apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
-  its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` (1.0.0, 2026-11-24) and the
-  workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24).
+  its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
+  2026-11-24) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
-- **Only `drupal`, `drush` and `google-drive` have run against the real service** (tested by
-  the maintainer, 2026-11-20, 2026-11-22 and 2026-11-24); the other 20, the other Google
-  plugins included, are unit-tested only. Expect fixes from their first real runs.
+- **Only `drupal`, `drush`, `google-drive` and `google-docs` have run against the real
+  service** (tested by the maintainer, 2026-11-20, 2026-11-22 and 2026-11-24); the other 19,
+  the other Google plugins included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
 
 ## Open follow-ups
