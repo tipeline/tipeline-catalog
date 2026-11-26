@@ -193,3 +193,112 @@ test('modifyLabels resolves label names, keeps system labels, and rejects unknow
     /no Gmail label named "Receipts" \(labels: Invoices\)/
   );
 });
+
+test('sendEmail sets From from fromName, looking up your address when no alias is given', async () => {
+  fetchMock = mockFetch((call) =>
+    call.url.pathname.endsWith('/profile') ? { json: { emailAddress: 'me@example.com' } } : { json: { id: 'm1' } }
+  );
+  await actions.sendEmail({ accessToken: token, to: 'a@example.com', subject: 's', text: 'x', fromName: 'Ana from Acme' });
+  assert.match(decodeRaw(fetchMock.calls.at(-1)), /^From: "Ana from Acme" <me@example\.com>\r\n/);
+
+  fetchMock.restore();
+  fetchMock = mockFetch(() => ({ json: { id: 'm2' } }));
+  await actions.createDraft({ accessToken: token, text: 'x', fromName: 'Señora Pérez', fromAddress: 'sales@example.com' });
+  assert.equal(fetchMock.calls.length, 1, 'no profile lookup when fromAddress is given');
+  const raw = Buffer.from(fetchMock.calls[0].json().message.raw, 'base64url').toString('utf8');
+  assert.match(raw, /^From: =\?UTF-8\?B\?[^?]+\?= <sales@example\.com>\r\n/);
+
+  await assert.rejects(
+    actions.sendEmail({ accessToken: token, to: 'a@b.c', subject: 's', text: 'x', fromAddress: 'sales' }),
+    /"fromAddress" must be an email address/
+  );
+});
+
+test('sendEmail leaves From out when no sender params are given', async () => {
+  fetchMock = mockFetch(() => ({ json: { id: 'm1' } }));
+  await actions.sendEmail({ accessToken: token, to: 'a@example.com', subject: 's', text: 'x' });
+  assert.doesNotMatch(decodeRaw(fetchMock.calls[0]), /^From:/m);
+});
+
+test('getThread returns every message with bodies, in order', async () => {
+  fetchMock = mockFetch(() => ({
+    json: {
+      id: 't1',
+      messages: [
+        { ...fullMessage, id: 'm1', labelIds: ['INBOX'] },
+        { id: 'm2', threadId: 't1', labelIds: ['UNREAD'], payload: { mimeType: 'text/plain', body: { data: b64url('second') }, headers: [] } },
+      ],
+    },
+  }));
+  const thread = await actions.getThread({ accessToken: token, threadId: 't1' });
+  assert.equal(fetchMock.calls[0].url.pathname, '/gmail/v1/users/me/threads/t1');
+  assert.equal(fetchMock.calls[0].url.searchParams.get('format'), 'full');
+  assert.equal(thread.subject, 'Files');
+  assert.equal(thread.messageCount, 2);
+  assert.equal(thread.unread, true);
+  assert.deepEqual(thread.messages.map((m) => [m.id, m.text]), [['m1', 'plain body'], ['m2', 'second']]);
+  assert.equal(thread.messages[0].attachments.length, 2);
+});
+
+test('listDrafts pages, passes the query, and summarizes each draft', async () => {
+  fetchMock = mockFetch((call) => {
+    if (call.url.pathname.endsWith('/drafts')) {
+      return call.url.searchParams.get('pageToken')
+        ? { json: { drafts: [{ id: 'd2' }] } }
+        : { json: { drafts: [{ id: 'd1' }], nextPageToken: 'p2' } };
+    }
+    const id = call.url.pathname.split('/').pop();
+    return {
+      json: {
+        id,
+        message: { id: `m-${id}`, threadId: `t-${id}`, snippet: 'hi', payload: { headers: [{ name: 'Subject', value: `Draft ${id}` }, { name: 'To', value: 'ana@example.com' }] } },
+      },
+    };
+  });
+  const drafts = await actions.listDrafts({ accessToken: token, query: 'subject:proposal', maxResults: 5 });
+  assert.equal(fetchMock.calls[0].url.searchParams.get('q'), 'subject:proposal');
+  assert.deepEqual(drafts.map((d) => [d.id, d.messageId, d.subject, d.to]), [
+    ['d1', 'm-d1', 'Draft d1', 'ana@example.com'],
+    ['d2', 'm-d2', 'Draft d2', 'ana@example.com'],
+  ]);
+});
+
+test('sendDraft and deleteDraft call the drafts endpoints', async () => {
+  fetchMock = mockFetch((call) => (call.method === 'DELETE' ? { status: 204 } : { json: { id: 'm9', threadId: 't9', labelIds: ['SENT'] } }));
+  assert.deepEqual(await actions.sendDraft({ accessToken: token, draftId: 'd1' }), { id: 'm9', threadId: 't9', labelIds: ['SENT'] });
+  assert.equal(fetchMock.calls[0].url.pathname, '/gmail/v1/users/me/drafts/send');
+  assert.deepEqual(fetchMock.calls[0].json(), { id: 'd1' });
+
+  assert.deepEqual(await actions.deleteDraft({ accessToken: token, draftId: 'd1' }), { id: 'd1', deleted: true });
+  assert.equal(fetchMock.calls[1].method, 'DELETE');
+  assert.equal(fetchMock.calls[1].url.pathname, '/gmail/v1/users/me/drafts/d1');
+
+  await assert.rejects(actions.sendDraft({ accessToken: token }), /gmail\.sendDraft: "draftId" param is required/);
+});
+
+test('untrashMessage posts to untrash', async () => {
+  fetchMock = mockFetch(() => ({ json: { id: 'm1', labelIds: ['INBOX'] } }));
+  assert.deepEqual(await actions.untrashMessage({ accessToken: token, messageId: 'm1' }), { id: 'm1', labelIds: ['INBOX'] });
+  assert.equal(fetchMock.calls[0].method, 'POST');
+  assert.equal(fetchMock.calls[0].url.pathname, '/gmail/v1/users/me/messages/m1/untrash');
+});
+
+test('createLabel creates a missing label and returns an existing one as is', async () => {
+  fetchMock = mockFetch((call) =>
+    call.method === 'POST'
+      ? { json: { id: 'Label_9', name: 'Clients/Acme', type: 'user' } }
+      : { json: { labels: [{ id: 'Label_7', name: 'Processed', type: 'user' }] } }
+  );
+
+  assert.deepEqual(await actions.createLabel({ accessToken: token, name: 'processed' }), {
+    id: 'Label_7',
+    name: 'Processed',
+    type: 'user',
+    created: false,
+  });
+  assert.equal(fetchMock.calls.length, 1);
+
+  const created = await actions.createLabel({ accessToken: token, name: ' Clients/Acme ' });
+  assert.deepEqual(created, { id: 'Label_9', name: 'Clients/Acme', type: 'user', created: true });
+  assert.deepEqual(fetchMock.calls.at(-1).json(), { name: 'Clients/Acme', labelListVisibility: 'labelShow', messageListVisibility: 'show' });
+});

@@ -46,7 +46,7 @@ scripts/                 check, sync, pack, publish
 | `drush` | `drush` | Drush over SSH or locally: status, cache, updates, deploy, config, cron, security, logs, login links, database dumps, file transfer |
 | `excel` | `excel` | Read, find, append and update rows in OneDrive/SharePoint workbooks; create workbooks and sheets |
 | `github` | `github` | Issues and comments, pull requests, files, releases, Actions runs |
-| `gmail` | `gmail` | Send, reply, draft, search, read, label, trash, save attachments |
+| `gmail` | `gmail` | Send (with sender name or alias), reply, search, read messages and threads, drafts (create, list, send, delete), labels (create, add, remove), trash and untrash, save attachments |
 | `google-calendar` | `googlecalendar` | Calendars, events (with Meet links), quick add, free/busy |
 | `google-docs` | `googledocs` | Create from Markdown/HTML, fill templates, read, edit, export |
 | `google-drive` | `googledrive` | List, upload, download/export, folders, move, copy, share, trash |
@@ -79,7 +79,7 @@ each one gets its first real run. Plugins move to this list once their demo
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| `drupal`, `drush`, `google-drive`, `google-docs` | the other 19 plugins |
+| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail` | the other 18 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
@@ -174,7 +174,7 @@ tipeline stop && tipeline start
 | `google-sheets-demo.yml` | a "Tipeline test …" spreadsheet |
 | `google-drive-demo.yml` | a "Tipeline test …" folder in the trash |
 | `google-calendar-demo.yml` | nothing; it deletes its events |
-| `gmail-demo.yml` | a "Tipeline test draft …" in Drafts; the test emails go to the trash |
+| `gmail-demo.yml` | the "Tipeline test" label (reused next run); the test emails go to the trash |
 | `drupal-demo.yml` | nothing; it deletes its content (needs a Drupal site, see its description) |
 | `drush-demo.yml` | a database dump in `examples/downloads/` and re-exported config files; use a test site (see its description) |
 | `telegram-demo.yml` | nothing; it deletes its messages |

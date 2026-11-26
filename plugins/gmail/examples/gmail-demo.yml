@@ -1,11 +1,13 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Test: Gmail plugin'
 description: >
-  Runs every gmail action against your account: sends you an email with an attachment,
-  reads it back, stars it, marks it unread and read, saves its attachment to
-  ./downloads, replies to it, saves a draft, searches your sent mail, and moves the test
-  messages to the trash. The draft "Tipeline test draft …" stays in Drafts; delete it by
-  hand.
+  Runs every gmail action against your account: sends you an email with an attachment
+  under the sender name "Tipeline Demo", reads it back, labels it "Tipeline test" and
+  stars it, marks it unread and read, saves its attachment to ./downloads, replies to it,
+  reads the whole thread, saves two drafts (sends one to you, deletes the other), searches
+  your sent mail, and moves the test messages to the trash (taking one out and back in to
+  test untrash). Left behind: the "Tipeline test" label (reused on the next run) and the
+  test messages in the trash, which Gmail empties after 30 days.
 
   Setup:
     1. npm run sync in tipeline-catalog, then turn the Gmail plugin on.
@@ -30,6 +32,12 @@ pipeline:
     - { type: object, name: reply, value: {} }
     - { type: object, name: draft, value: {} }
     - { type: array, name: recent, value: [] }
+    - { type: object, name: label, value: {} }
+    - { type: object, name: thread, value: {} }
+    - { type: array, name: drafts, value: [] }
+    - { type: object, name: draftToSend, value: {} }
+    - { type: object, name: sentDraft, value: {} }
+    - { type: object, name: restored, value: {} }
 
   actions:
     - group: api
@@ -81,6 +89,7 @@ pipeline:
       params:
         accessToken: '{{ googleToken.access_token }}'
         to: 'Tipeline Test <{{ profile.emailAddress }}>'
+        fromName: Tipeline Demo
         subject: 'Tipeline test {{ stamp }} — ñandú ✓'
         text: "Plain-text body.\nSecond line."
         html: '<p>HTML body with <b>bold</b> and ñ.</p>'
@@ -95,12 +104,20 @@ pipeline:
       destination: email
 
     - group: gmail
+      name: createLabel
+      label: Make sure the "Tipeline test" label exists
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        name: Tipeline test
+      destination: label
+
+    - group: gmail
       name: modifyLabels
-      label: Star it
+      label: Label and star it
       params:
         accessToken: '{{ googleToken.access_token }}'
         messageId: '{{ sent.id }}'
-        add: STARRED
+        add: 'Tipeline test, STARRED'
       destination: labelled
 
     - group: gmail
@@ -132,6 +149,13 @@ pipeline:
       destination: reply
 
     - group: gmail
+      name: getThread
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        threadId: '{{ sent.threadId }}'
+      destination: thread
+
+    - group: gmail
       name: createDraft
       params:
         accessToken: '{{ googleToken.access_token }}'
@@ -139,6 +163,37 @@ pipeline:
         subject: 'Tipeline test draft {{ stamp }}'
         text: 'Delete me.'
       destination: draft
+
+    - group: gmail
+      name: createDraft
+      label: Save a draft to send
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        to: '{{ profile.emailAddress }}'
+        subject: 'Tipeline test sent draft {{ stamp }}'
+        text: 'Sent from Drafts by the demo.'
+      destination: draftToSend
+
+    - group: gmail
+      name: listDrafts
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        query: 'subject:"Tipeline test"'
+        maxResults: 10
+      destination: drafts
+
+    - group: gmail
+      name: sendDraft
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        draftId: '{{ draftToSend.id }}'
+      destination: sentDraft
+
+    - group: gmail
+      name: deleteDraft
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        draftId: '{{ draft.id }}'
 
     - group: gmail
       name: searchMessages
@@ -160,6 +215,27 @@ pipeline:
         accessToken: '{{ googleToken.access_token }}'
         messageId: '{{ sent.id }}'
 
+    - group: gmail
+      name: untrashMessage
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+      destination: restored
+
+    - group: gmail
+      name: trashMessage
+      label: Trash it again
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sent.id }}'
+
+    - group: gmail
+      name: trashMessage
+      label: Trash the sent draft
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        messageId: '{{ sentDraft.id }}'
+
     - group: system
       name: message
       params:
@@ -167,5 +243,8 @@ pipeline:
           Signed in as {{ profile.emailAddress }} ({{ labels | size }} labels). Sent
           "{{ email.subject }}" with {{ email.attachments | size }} attachment(s), saved to
           {{ saved.first.path }}. Labels after starring: {{ labelled.labelIds | join: ', ' }}.
-          Reply {{ reply.id }} went to thread {{ reply.threadId }}; draft {{ draft.id }} saved;
-          {{ recent | size }} recent sent messages found. The test email and reply are in the trash.
+          Label "{{ label.name }}" (created now: {{ label.created }}). Reply {{ reply.id }} went
+          to thread {{ reply.threadId }}, which has {{ thread.messageCount }} messages.
+          {{ drafts | size }} test draft(s) listed; one sent as {{ sentDraft.id }}, the other
+          deleted. {{ recent | size }} recent sent messages found. Untrash gave labels
+          {{ restored.labelIds | join: ', ' }}. The test emails are in the trash.
