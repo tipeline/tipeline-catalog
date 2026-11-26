@@ -68,7 +68,7 @@ Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-f
 `docs-from-template`, `docs-document-text`, `outlook-unread-emails`, `excel-rows`,
 `slack-send-message`, `telegram-send-message`, `github-open-issues`, `notion-database-rows`,
 `airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`, `drupal-login-link`,
-`drupal-health-summary`.
+`drupal-health-summary`, `drupal-files-backup`, `drupal-database-backup`, `drupal-restore-backup`.
 
 ## Status
 

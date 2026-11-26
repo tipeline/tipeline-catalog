@@ -1,0 +1,7 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-25
+    notes: >-
+      First release. Backs up a Drupal site's public files folder (sites/default/files) as
+      one .tar.gz, saved to a folder on this computer and optionally uploaded to Google
+      Drive. Generated css, js, php and image style files are left out by default.

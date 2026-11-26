@@ -1,0 +1,7 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-25
+    notes: >-
+      First release. Backs up a Drupal site's database with drush sql:dump as one gzipped
+      file, saved to a folder on this computer and optionally uploaded to Google Drive. The
+      cache, sessions and log tables are dumped empty to keep it small.

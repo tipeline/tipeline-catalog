@@ -1,0 +1,655 @@
+version: 1.0.0
+name: 'Drupal: Restore a backup of a site (database or files)'
+description: |
+  Restores a Drupal site from a backup, after someone approves it: a database dump (.sql or .sql.gz) replaces the database, a files archive (.tar.gz) puts back the public files folder. Before changing anything it makes a fresh backup of what's there now, so the restore can be undone. Returns what was restored, where that fresh backup is, and a summary.
+
+  Steps: the run waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). Then the backup of the current state is saved next to your other backups with "before-restore" in its name; if that fails, nothing is restored. The backup is uploaded to the server and checked, then imported: for the database, drush sql:drop and sql:query (tables not in the backup are removed); for files, tar extracts it over the files folder, keeping files added since unless "Remove files not in the backup" is on (folders, and the generated css, js, php and styles folders, are always kept). The SSH user needs write access to the files folder. Caches are rebuilt at the end. To undo, run this workflow again with the before-restore file. Takes backups made by "Drupal: Database backup of a site" and "Drupal: Files backup of a site", or any .sql/.sql.gz dump, or a .tar.gz whose paths start at the files folder.
+
+  Needs the Drush plugin (group drush) from the hub, Drush and tar on the site's server. Run it from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved. In ~/.tipeline/.env set DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH (and DRUSH_SSH_PASSPHRASE if the key has one), DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/) and DRUSH_SITE_URI (the site's address, e.g. https://example.com). To restore straight from Google Drive, also the Google Drive plugin (group googledrive), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and optionally a global variable "googleDriveToken" (type OAuth Token).
+author: Tipeline
+tags: [drupal, drush, restore, recover, recovery, rollback, roll-back, undo, backup, back-up, database, files, uploads, import, dump, sql, tar, archive, approval, google-drive]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: backup
+      label: Backup
+      description: 'The backup to restore: its full path (~/Tipeline/backups/example.com/example.com-database-2026-11-24-030000.sql.gz), its file name in the backup folder, or its Google Drive link. .sql or .sql.gz restores the database, .tar.gz the files.'
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: backupFolder
+      label: Backup folder
+      description: Where your backups are on this computer, and where the backup of the current state goes. Empty = ~/Tipeline/backups/<site>.
+      value: ''
+      visibility: public
+    - type: boolean
+      name: removeExtraFiles
+      label: Remove files not in the backup
+      description: 'Files only: also delete files uploaded since the backup, so the folder matches it exactly. Off = put back what the backup has and keep the rest.'
+      value: false
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: What was restored, from which backup, and where the backup of the state before the restore is.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: restored
+      label: Restored
+      description: 'What the backup restored: database or files.'
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: safetyBackup
+      label: Backup before the restore
+      description: Full path of the backup of the state before the restore, on this computer. Restore it to undo.
+      value: ''
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: plan, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
+    - { type: string, name: localFile, value: '', visibility: private }
+    - { type: boolean, name: localExists, value: false, visibility: private }
+    - { type: object, name: job, value: {}, visibility: private }
+    - { type: object, name: decision, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: serverDir, value: {}, visibility: private }
+    - { type: object, name: siteStatus, value: {}, visibility: private }
+    - { type: object, name: prep, value: {}, visibility: private }
+    - { type: object, name: safetyDump, value: {}, visibility: private }
+    - { type: object, name: safetyFile, value: {}, visibility: private }
+    - { type: object, name: uploadedBackup, value: {}, visibility: private }
+    - { type: object, name: verified, value: {}, visibility: private }
+    - { type: object, name: dropped, value: {}, visibility: private }
+    - { type: object, name: imported, value: {}, visibility: private }
+    - { type: object, name: extracted, value: {}, visibility: private }
+    - { type: object, name: rebuilt, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Work out names and folders
+      params:
+        code: |
+          const url = String(siteUri || '').trim().replace(/\/+$/, '');
+          if (!/^https?:\/\//i.test(url)) {
+            throw new Error('Set DRUSH_SITE_URI in ~/.tipeline/.env to the site\'s address, e.g. https://example.com.');
+          }
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          // The plugins don't expand "~", so paths are made absolute here.
+          const homeDir = String(home || userProfile || '').replace(/[\\/]+$/, '');
+          const expand = (p) => {
+            if (p !== '~' && !/^~[\\/]/.test(p)) return p;
+            if (!homeDir) throw new Error('Couldn\'t find your home folder; use full paths.');
+            return homeDir + p.slice(1);
+          };
+          const isAbsolute = (p) => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p);
+          let dir = String(folder || '').trim().replace(/[\\/]+$/, '');
+          dir = dir ? expand(dir) : expand('~/Tipeline/backups/' + host);
+          if (!isAbsolute(dir)) throw new Error('"Backup folder" must be a full path, e.g. ~/Backups/' + host + ', not ' + dir + '.');
+
+          const text = String(backup || '').trim();
+          if (!text) throw new Error('Set "Backup" to the backup to restore: its path, its file name in the backup folder, or its Google Drive link.');
+          // A Drive link, or a bare Drive file ID (no dots or slashes, 25+ characters).
+          const fromDrive = /^https?:\/\/(drive|docs)\.google\.com\//i.test(text) || /^[\w-]{25,}$/.test(text);
+          let localPath = '';
+          if (!fromDrive) {
+            localPath = /[\\/]/.test(text) ? expand(text) : dir + '/' + text;
+            if (!isAbsolute(localPath)) throw new Error('"Backup" must be a full path or a file name in the backup folder, not ' + text + '.');
+          }
+
+          const pad = (n) => String(n).padStart(2, '0');
+          const d = new Date();
+          const stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+          return { url, host, dir, fromDrive, localPath, driveDir: dir + '/from-drive', stamp, startedAt: d.toISOString() };
+        context:
+          siteUri: '{{ _env.DRUSH_SITE_URI }}'
+          folder: '{{ backupFolder }}'
+          backup: '{{ backup }}'
+          home: '{{ _env.HOME }}'
+          userProfile: '{{ _env.USERPROFILE }}'
+      destination: plan
+
+    # Get the backup onto this computer: from Google Drive, or check it's there.
+    - group: flow
+      name: ifConditional
+      label: From Google Drive
+      params:
+        firstOperand: '{= plan.fromDrive =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: api
+            name: auth
+            label: Sign in to Google
+            params:
+              type: oauth2
+              clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+              clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+              scopes:
+                - 'https://www.googleapis.com/auth/drive'
+              authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+              tokenEndpoint: 'https://oauth2.googleapis.com/token'
+              token: '{= _global.googleDriveToken =}'
+            destination: googleToken
+          # Keeps the sign-in for next time. Skipped (not failed) when the
+          # global variable doesn't exist.
+          - group: variable
+            name: set
+            label: Remember the sign-in
+            onError: continue
+            params:
+              name: _global.googleDriveToken
+              value: '{= googleToken =}'
+          # downloadFile keeps the Drive name only when the folder exists.
+          - group: folder
+            name: create
+            params:
+              src: '{{ plan.driveDir }}'
+          - group: googledrive
+            name: downloadFile
+            params:
+              accessToken: '{{ googleToken.access_token }}'
+              fileId: '{{ backup }}'
+              path: '{{ plan.driveDir }}'
+            destination: localFile
+    - group: flow
+      name: elseConditional
+      label: From this computer
+      params:
+        actions:
+          - group: file
+            name: fileExists
+            params:
+              src: '{{ plan.localPath }}'
+            destination: localExists
+          - group: flow
+            name: ifConditional
+            label: Not found
+            params:
+              firstOperand: '{= localExists =}'
+              compareAs: boolean
+              operator: isFalse
+              actions:
+                - group: flow
+                  name: fail
+                  params:
+                    message: 'There is no backup at {{ plan.localPath }}. Nothing was changed.'
+          - group: variable
+            name: set
+            params:
+              name: localFile
+              value: '{{ plan.localPath }}'
+
+    - group: script
+      name: runScript
+      label: Work out what to restore
+      params:
+        code: |
+          const name = String(localFile).split(/[\\/]/).pop();
+          let kind;
+          if (/\.sql(\.gz)?$/i.test(name)) kind = 'database';
+          else if (/\.(tar\.gz|tgz)$/i.test(name)) kind = 'files';
+          else throw new Error(name + ' isn\'t a backup this workflow can restore: use a .sql or .sql.gz database dump, or a .tar.gz files archive. Nothing was changed.');
+
+          // Backups made by the backup workflows start with the site they came from.
+          const from = /^(.+)-(database|files)-\d{4}-\d{2}-\d{2}-\d{6}/.exec(name);
+          const otherSite = from && from[1] !== plan.host ? from[1] : '';
+          const safetyName = plan.host + '-' + kind + '-' + plan.stamp + '-before-restore' + (kind === 'database' ? '.sql.gz' : '.tar.gz');
+          const safetyLocalPath = plan.dir + '/' + safetyName;
+          const what = kind === 'database' ? 'the database' : 'the files';
+
+          const details = [
+            'Restores ' + what + ' of ' + plan.url + ' from ' + name + '.',
+            ...(otherSite ? ['', '⚠️ This backup looks like it comes from ' + otherSite + ', not ' + plan.host + '.'] : []),
+            '',
+            kind === 'database'
+              ? 'Every table of the current database is dropped and replaced with the backup\'s. Content, users and settings changed since the backup are lost.'
+              : removeExtraFiles
+                ? 'The files folder is made to match the backup: files changed since are put back, and files uploaded since are deleted.'
+                : 'Files in the backup are put back over the current ones; files uploaded since the backup are kept.',
+            '',
+            'First, the current ' + kind + (kind === 'database' ? ' is' : ' are') + ' backed up to ' + safetyLocalPath + '. Restore that file to undo.',
+          ].join('\n');
+
+          return {
+            kind,
+            name,
+            otherSite,
+            safetyName,
+            safetyLocalPath,
+            title: 'Restore ' + what + ' of ' + plan.host + ' from ' + name + '?',
+            details,
+          };
+        context:
+          plan: '{= plan =}'
+          localFile: '{{ localFile }}'
+          removeExtraFiles: '{= removeExtraFiles =}'
+      destination: job
+
+    # Rejected, or nobody decides in 24 hours: the run ends as canceled here.
+    - group: approval
+      name: request
+      params:
+        title: '{{ job.title }}'
+        details: '{{ job.details }}'
+        timeout: 24h
+        onTimeout: reject
+      destination: decision
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ _env.DRUSH_SSH_HOST }}'
+          username: '{{ _env.DRUSH_SSH_USER }}'
+          privateKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    # From here on every step carries on when it fails, so the connection is
+    # always closed before the run ends; the checks below end it as failed.
+    - group: ssh
+      name: exec
+      label: Make a private folder on the server
+      params:
+        connection: '{= connection =}'
+        command: 'umask 077 && mkdir -p tipeline-backups && cd tipeline-backups && pwd'
+      destination: serverDir
+      onError: continue
+
+    - group: drush
+      name: status
+      label: Read the site
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        uri: '{{ _env.DRUSH_SITE_URI }}'
+      destination: siteStatus
+      onError: continue
+
+    - group: script
+      name: runScript
+      label: Build the commands
+      params:
+        code: |
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+          const folder = serverDir && serverDir.code === 0 ? String(serverDir.stdout || '').trim().split('\n').pop() : '';
+          if (!folder.startsWith('/')) {
+            return { ok: false, error: 'Couldn\'t make the folder ~/tipeline-backups on the server. Nothing was changed.' };
+          }
+          if (!siteStatus || !siteStatus.root || !siteStatus['drupal-version']) {
+            return { ok: false, error: 'Drush couldn\'t read the site. Check the SSH settings and DRUSH_PROJECT_DIR; the "Read the site" step shows Drush\'s error. Nothing was changed.' };
+          }
+          const remoteBackup = folder + '/restore-' + job.name.replace(/[^\w.-]/g, '_');
+          // Drush unzips a .gz given to sql:query --file in place (x.sql.gz
+          // becomes x.sql), so the cleanup removes both names.
+          const unzipped = remoteBackup.replace(/\.gz$/i, '');
+          const out = {
+            ok: true,
+            remoteBackup,
+            cleanup: 'rm -f ' + q(remoteBackup) + (unzipped !== remoteBackup ? ' ' + q(unzipped) : ''),
+          };
+
+          if (job.kind === 'database') {
+            out.verify = /\.gz$/i.test(job.name) ? 'gzip -t ' + q(remoteBackup) : 'test -s ' + q(remoteBackup);
+            // Drush unzips .gz files given to --file itself.
+            out.importArgs = ['--file=' + remoteBackup];
+            return out;
+          }
+
+          // Files: the public files folder, usually relative to the web root.
+          if (!siteStatus.files) {
+            return { ok: false, error: 'Drush didn\'t say where the site\'s files folder is. Nothing was changed.' };
+          }
+          const files = String(siteStatus.files);
+          const filesDir = files.startsWith('/') ? files : String(siteStatus.root).replace(/\/+$/, '') + '/' + files;
+          const generated = ['css', 'js', 'php', 'styles'];
+          out.filesDir = filesDir;
+          out.remoteSafety = folder + '/' + job.safetyName;
+          // The same archive the files backup makes: generated folders left out,
+          // tar exit 1 (a file changed while read) still a good archive.
+          out.safetyTar =
+            'umask 077 && tar -czf ' + q(out.remoteSafety) + ' ' + generated.map((f) => '--exclude=./' + f).join(' ') +
+            ' -C ' + q(filesDir) + ' .; code=$?; if [ $code -gt 1 ]; then rm -f ' + q(out.remoteSafety) + '; fi; exit $code';
+          out.verify = 'tar -tzf ' + q(remoteBackup) + ' > /dev/null';
+          // Extract over the folder: -p keeps the backup's permissions (group
+          // write for the web server). Folders are never deleted and recreated,
+          // so they keep their owner. tar's exit code is the step's; the summary
+          // reads its errors.
+          let extract = 'cd ' + q(filesDir) + ' && tar -xpzf ' + q(remoteBackup) + ' -C ' + q(filesDir);
+          if (removeExtraFiles) {
+            // Then delete the files (not folders) that aren't in the backup,
+            // leaving the generated folders out of it.
+            const list = q(remoteBackup + '.list');
+            const prune = generated.map((f) => '-path ./' + f).join(' -o ');
+            extract += '; code=$?; tar -tzf ' + q(remoteBackup) + " | sed 's#/$##' | LC_ALL=C sort > " + list +
+              ' && find . -mindepth 1 \\( ' + prune + ' \\) -prune -o \\( -type f -o -type l \\) -print | LC_ALL=C sort' +
+              ' | LC_ALL=C comm -23 - ' + list + ' | while IFS= read -r f; do rm -f -- "$f"; done; rm -f ' + list + '; exit $code';
+          }
+          out.extract = extract;
+          return out;
+        context:
+          serverDir: '{= serverDir =}'
+          siteStatus: '{= siteStatus =}'
+          job: '{= job =}'
+          removeExtraFiles: '{= removeExtraFiles =}'
+      destination: prep
+
+    - group: flow
+      name: ifConditional
+      label: Can't reach the site
+      params:
+        firstOperand: '{= prep.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: flow
+            name: fail
+            params:
+              message: '{{ prep.error }}'
+
+    # 1. Back up the current state, to this computer.
+    - group: flow
+      name: ifConditional
+      label: Back up the current database
+      params:
+        firstOperand: '{{ job.kind }}'
+        compareAs: string
+        operator: eq
+        secondOperand: database
+        actions:
+          - group: drush
+            name: sqlDump
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+              uri: '{{ _env.DRUSH_SITE_URI }}'
+              gzip: true
+              skipCacheTables: true
+            destination: safetyDump
+            onError: continue
+          - group: drush
+            name: download
+            params:
+              connection: '{= connection =}'
+              remotePath: '{{ safetyDump.path }}'
+              localPath: '{{ job.safetyLocalPath }}'
+              deleteRemote: true
+            destination: safetyFile
+            onError: continue
+          - group: ssh
+            name: exec
+            label: Delete the dump from the server
+            params:
+              connection: '{= connection =}'
+              command: "rm -f '{{ safetyDump.path }}'"
+            onError: continue
+    - group: flow
+      name: elseConditional
+      label: Back up the current files
+      params:
+        actions:
+          # Exit 2 or worse deletes the half-written archive, so the download fails.
+          - group: ssh
+            name: exec
+            label: Pack the files folder
+            params:
+              connection: '{= connection =}'
+              command: '{= prep.safetyTar =}'
+            onError: continue
+          - group: drush
+            name: download
+            params:
+              connection: '{= connection =}'
+              remotePath: '{{ prep.remoteSafety }}'
+              localPath: '{{ job.safetyLocalPath }}'
+              deleteRemote: true
+            destination: safetyFile
+            onError: continue
+          - group: ssh
+            name: exec
+            label: Delete the archive from the server
+            params:
+              connection: '{= connection =}'
+              command: "rm -f '{{ prep.remoteSafety }}'"
+            onError: continue
+
+    - group: flow
+      name: ifConditional
+      label: The backup of the current state failed
+      params:
+        firstOperand: '{{ safetyFile.path }}'
+        compareAs: string
+        operator: empty
+        actions:
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: flow
+            name: fail
+            params:
+              message: "Couldn't back up the {{ job.kind }} as it is now, so nothing was restored. The steps under \"Back up the current {{ job.kind }}\" show why."
+
+    # 2. Send the backup to the server and make sure it arrived whole.
+    - group: drush
+      name: upload
+      params:
+        connection: '{= connection =}'
+        localPath: '{{ localFile }}'
+        remotePath: '{{ prep.remoteBackup }}'
+        overwrite: true
+      destination: uploadedBackup
+      onError: continue
+
+    - group: ssh
+      name: exec
+      label: Check the backup on the server
+      params:
+        connection: '{= connection =}'
+        command: '{= prep.verify =}'
+      destination: verified
+      onError: continue
+
+    - group: flow
+      name: ifConditional
+      label: The backup is damaged
+      params:
+        firstOperand: '{{ verified.code }}'
+        compareAs: string
+        operator: neq
+        secondOperand: '0'
+        actions:
+          - group: ssh
+            name: exec
+            label: Delete the upload
+            params:
+              connection: '{= connection =}'
+              command: '{= prep.cleanup =}'
+            onError: continue
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: flow
+            name: fail
+            params:
+              message: "{{ job.name }} didn't arrive whole on the server, or isn't a valid {% if job.kind == 'database' %}dump{% else %}tar.gz archive{% endif %}. Nothing was restored. The current state is backed up at {{ safetyFile.path }}."
+
+    # 3. Restore.
+    - group: flow
+      name: ifConditional
+      label: Restore the database
+      params:
+        firstOperand: '{{ job.kind }}'
+        compareAs: string
+        operator: eq
+        secondOperand: database
+        actions:
+          # Drop first, so tables that aren't in the backup go too.
+          - group: drush
+            name: run
+            label: Drop the current tables
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+              uri: '{{ _env.DRUSH_SITE_URI }}'
+              command: 'sql:drop'
+              yes: true
+            destination: dropped
+            onError: continue
+          - group: drush
+            name: run
+            label: Import the backup
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+              uri: '{{ _env.DRUSH_SITE_URI }}'
+              command: 'sql:query'
+              args: '{= prep.importArgs =}'
+            destination: imported
+            onError: continue
+    - group: flow
+      name: elseConditional
+      label: Restore the files
+      params:
+        actions:
+          - group: ssh
+            name: exec
+            label: Unpack the backup into the files folder
+            params:
+              connection: '{= connection =}'
+              command: '{= prep.extract =}'
+            destination: extracted
+            onError: continue
+
+    - group: ssh
+      name: exec
+      label: Delete the upload
+      params:
+        connection: '{= connection =}'
+        command: '{= prep.cleanup =}'
+      onError: continue
+
+    - group: drush
+      name: cacheRebuild
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+        uri: '{{ _env.DRUSH_SITE_URI }}'
+      destination: rebuilt
+      onError: continue
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const tail = (r) => String((r && (r.stderr || r.stdout)) || '').trim().split('\n').slice(-5).join(' ');
+          const undo = 'To go back to how it was, restore ' + safetyFile.path + '.';
+          let ok;
+          let error = '';
+          let note = '';
+          if (job.kind === 'database') {
+            // drush.run fails on a non-zero exit, so a result means it worked.
+            ok = Boolean(imported && typeof imported.stdout === 'string');
+            if (!ok) {
+              const dropOk = Boolean(dropped && typeof dropped.stdout === 'string');
+              error = 'The import of ' + job.name + ' failed' +
+                (dropOk ? ' after the tables were dropped: the site is likely down until a backup is imported.' : '.') +
+                ' The "Import the backup" step shows Drush\'s error. ' + undo;
+            }
+          } else {
+            // GNU tar exits 2 when it can't set the mode or time of a folder
+            // owned by another user (the web server's). The files are still
+            // restored, so only those errors count as done, with a note.
+            const errors = String((extracted && extracted.stderr) || '').split('\n').map((l) => l.trim()).filter(Boolean)
+              .filter((l) => !/Exiting with failure status due to previous errors/.test(l));
+            const metadataOnly = errors.length > 0 && errors.every((l) => /Cannot (change mode|utime|change ownership)/.test(l));
+            ok = Boolean(extracted && (extracted.code === 0 || (extracted.code === 2 && metadataOnly)));
+            if (ok && extracted.code === 2) {
+              note = 'tar couldn\'t set the permissions or times of ' + errors.length + ' folder' + (errors.length === 1 ? '' : 's') +
+                ' owned by another user (usually the web server); the files in them are restored.';
+            }
+            if (!ok) {
+              const said = tail(extracted);
+              error = 'Unpacking ' + job.name + ' into ' + prep.filesDir + ' failed' + (said ? ': ' + said.replace(/[.!]?$/, '.') : '.') +
+                ' Some files may have been restored. Check that the SSH user can write to the files folder. ' + undo;
+            }
+          }
+          const cacheOk = Boolean(rebuilt && rebuilt.ok);
+          const seconds = Math.round((Date.now() - new Date(plan.startedAt)) / 1000);
+          const what = job.kind === 'database' ? 'the database' : 'the files';
+          const lines = ok
+            ? [
+                'Restored ' + what + ' of **' + plan.host + '** from ' + job.name + ' in ' + seconds + ' s' + (decision && decision.decidedBy ? ', approved by ' + decision.decidedBy : '') + '.',
+                job.kind === 'files' && removeExtraFiles ? 'Files uploaded since the backup were deleted (their folders were kept).' : '',
+                note,
+                cacheOk ? '' : 'Rebuilding the caches failed; run drush cache:rebuild on the server.',
+                'The state before the restore is backed up at ' + safetyFile.path + '; restore it to undo.',
+              ]
+            : ['**Restoring ' + what + ' of ' + plan.host + ' failed.** ' + error];
+          return { ok, error, summary: lines.filter(Boolean).join('\n') };
+        context:
+          plan: '{= plan =}'
+          job: '{= job =}'
+          prep: '{= prep =}'
+          decision: '{= decision =}'
+          safetyFile: '{= safetyFile =}'
+          dropped: '{= dropped =}'
+          imported: '{= imported =}'
+          extracted: '{= extracted =}'
+          rebuilt: '{= rebuilt =}'
+          removeExtraFiles: '{= removeExtraFiles =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: restored
+        value: '{{ job.kind }}'
+    - group: variable
+      name: set
+      params:
+        name: safetyBackup
+        value: '{{ safetyFile.path }}'
+
+    - group: flow
+      name: ifConditional
+      label: The restore failed
+      params:
+        firstOperand: '{= result.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: flow
+            name: fail
+            params:
+              message: '{{ result.error }}'
