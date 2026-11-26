@@ -1,6 +1,7 @@
 /**
  * Gmail plugin — send, reply, draft, search, read, label, and trash email,
- * and save attachments, via the Gmail API v1.
+ * read whole threads, manage drafts and labels, and save attachments, via the
+ * Gmail API v1.
  *
  * Install: run `npm run sync` in tipeline-catalog, which copies this folder
  * to ~/.tipeline/plugins/gmail. No npm dependencies — messages are built as
@@ -173,8 +174,9 @@ function attachmentPart(filePath) {
   );
 }
 
-function buildRawMessage({ to, cc, bcc, replyTo, subject, text, html, attachments = [], headers = {} }, task) {
+function buildRawMessage({ from, to, cc, bcc, replyTo, subject, text, html, attachments = [], headers = {} }, task) {
   const headerLines = [
+    from && `From: ${encodeAddresses(from)}`,
     to && `To: ${encodeAddresses(to)}`,
     cc && `Cc: ${encodeAddresses(cc)}`,
     // Gmail strips Bcc from the copy recipients get.
@@ -224,6 +226,21 @@ function messageParams(params, actionName) {
   };
 }
 
+// The From header, from the fromName / fromAddress params. Gmail only keeps
+// a From address that is the account's own or a verified "Send mail as"
+// alias (Settings > Accounts); anything else is replaced with the account's
+// address. With only a name, the account's address is looked up.
+async function fromValue(params, accessToken, actionName) {
+  const name = String(params?.fromName ?? '').trim().replace(/[<>"]/g, '');
+  let address = String(params?.fromAddress ?? '').trim();
+  if (!name && !address) return undefined;
+  if (address && !address.includes('@')) {
+    throw new Error(`gmail.${actionName}: "fromAddress" must be an email address, e.g. "sales@example.com"`);
+  }
+  if (!address) address = (await (await gmailFetch(`${GMAIL_URL}/profile`, accessToken)).json()).emailAddress;
+  return name ? `${name} <${address}>` : address;
+}
+
 // ---------------------------------------------------------------------------
 // Reading messages
 // ---------------------------------------------------------------------------
@@ -269,6 +286,18 @@ function summarize(message) {
     snippet: message.snippet ?? '',
     labelIds,
     unread: labelIds.includes('UNREAD'),
+  };
+}
+
+// A full message (format=full) as getMessage returns it: the summary plus
+// both bodies and the attachments' names.
+function readMessage(message) {
+  const parts = collectParts(message.payload, { text: '', html: '', attachments: [] });
+  return {
+    ...summarize(message),
+    text: parts.text,
+    html: parts.html,
+    attachments: parts.attachments.map(({ filename, mimeType, size }) => ({ filename, mimeType, size })),
   };
 }
 
@@ -335,6 +364,22 @@ const ACCESS_TOKEN_PARAM = {
   required: true,
 };
 
+const THREAD_ID_PARAM = {
+  name: 'threadId',
+  type: 'string',
+  label: 'Thread ID',
+  description: 'The threadId of a message from searchMessages, getMessage or sendEmail.',
+  required: true,
+};
+
+const DRAFT_ID_PARAM = {
+  name: 'draftId',
+  type: 'string',
+  label: 'Draft ID',
+  description: 'The id of a draft from createDraft or listDrafts (not its messageId).',
+  required: true,
+};
+
 const MESSAGE_ID_PARAM = {
   name: 'messageId',
   type: 'string',
@@ -344,6 +389,13 @@ const MESSAGE_ID_PARAM = {
 };
 
 const COMPOSE_PARAMS = [
+  { name: 'fromName', type: 'string', label: 'Sender name', description: 'The name people see, e.g. "Ana from Acme". Empty = your Gmail name.' },
+  {
+    name: 'fromAddress',
+    type: 'string',
+    label: 'From address',
+    description: 'A "Send mail as" alias set up in Gmail settings. Empty = your own address.',
+  },
   { name: 'cc', type: 'string', label: 'Cc', description: 'Comma-separated addresses.' },
   { name: 'bcc', type: 'string', label: 'Bcc', description: 'Comma-separated addresses.' },
   { name: 'text', type: 'string', label: 'Text', description: 'Plain-text body. Give text, html, or both.' },
@@ -361,16 +413,18 @@ const COMPOSE_PARAMS = [
 export default {
   group: 'gmail',
   name: 'Gmail',
-  description: 'Sends, replies to, searches, reads, labels and trashes Gmail messages, and saves attachments.',
+  description:
+    'Sends, replies to, searches, reads, labels and trashes Gmail messages, reads threads, manages drafts and labels, and saves attachments.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.1.0',
   image: 'image.png',
 
   actions: {
     async sendEmail(params, task) {
       const accessToken = requireParam(params, 'accessToken', 'sendEmail');
       requireParam(params, 'to', 'sendEmail');
-      const raw = buildRawMessage(messageParams(params, 'sendEmail'), task);
+      const from = await fromValue(params, accessToken, 'sendEmail');
+      const raw = buildRawMessage({ ...messageParams(params, 'sendEmail'), from }, task);
 
       const response = await gmailFetch(`${GMAIL_URL}/messages/send`, accessToken, {
         method: 'POST',
@@ -382,7 +436,8 @@ export default {
 
     async createDraft(params, task) {
       const accessToken = requireParam(params, 'accessToken', 'createDraft');
-      const raw = buildRawMessage(messageParams(params, 'createDraft'), task);
+      const from = await fromValue(params, accessToken, 'createDraft');
+      const raw = buildRawMessage({ ...messageParams(params, 'createDraft'), from }, task);
 
       const response = await gmailFetch(`${GMAIL_URL}/drafts`, accessToken, {
         method: 'POST',
@@ -392,10 +447,54 @@ export default {
       return { id: draft.id, messageId: draft.message?.id, threadId: draft.message?.threadId };
     },
 
+    async listDrafts(params) {
+      const accessToken = requireParam(params, 'accessToken', 'listDrafts');
+      const max = Math.min(Math.max(Number(params?.maxResults) || 20, 1), 500);
+
+      const ids = [];
+      let pageToken;
+      do {
+        const query = new URLSearchParams({
+          maxResults: String(Math.min(max - ids.length, 500)),
+          ...(params?.query ? { q: params.query } : {}),
+          ...(pageToken ? { pageToken } : {}),
+        });
+        const page = await (await gmailFetch(`${GMAIL_URL}/drafts?${query}`, accessToken)).json();
+        ids.push(...(page.drafts ?? []).map((d) => d.id));
+        pageToken = page.nextPageToken;
+      } while (pageToken && ids.length < max);
+
+      const metadata = ['To', 'Cc', 'Subject', 'Date'].map((h) => `metadataHeaders=${h}`).join('&');
+      return await mapLimit(ids.slice(0, max), 10, async (id) => {
+        const draft = await (await gmailFetch(`${GMAIL_URL}/drafts/${id}?format=metadata&${metadata}`, accessToken)).json();
+        const { to, cc, subject, date, snippet, threadId } = summarize(draft.message ?? {});
+        return { id: draft.id, messageId: draft.message?.id, threadId, to, cc, subject, date, snippet };
+      });
+    },
+
+    async sendDraft(params) {
+      const accessToken = requireParam(params, 'accessToken', 'sendDraft');
+      const draftId = requireParam(params, 'draftId', 'sendDraft');
+      const response = await gmailFetch(`${GMAIL_URL}/drafts/send`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({ id: draftId }),
+      });
+      const sent = await response.json();
+      return { id: sent.id, threadId: sent.threadId, labelIds: sent.labelIds ?? [] };
+    },
+
+    // Gmail has no trash for drafts: this removes the draft for good.
+    async deleteDraft(params) {
+      const accessToken = requireParam(params, 'accessToken', 'deleteDraft');
+      const draftId = requireParam(params, 'draftId', 'deleteDraft');
+      await gmailFetch(`${GMAIL_URL}/drafts/${encodeURIComponent(draftId)}`, accessToken, { method: 'DELETE' });
+      return { id: draftId, deleted: true };
+    },
+
     async replyToMessage(params, task) {
       const accessToken = requireParam(params, 'accessToken', 'replyToMessage');
       const messageId = requireParam(params, 'messageId', 'replyToMessage');
-      const body = messageParams(params, 'replyToMessage');
+      const body = { ...messageParams(params, 'replyToMessage'), from: await fromValue(params, accessToken, 'replyToMessage') };
 
       const query = ['Subject', 'From', 'To', 'Cc', 'Reply-To', 'Message-ID', 'References']
         .map((h) => `metadataHeaders=${h}`)
@@ -468,13 +567,23 @@ export default {
       const accessToken = requireParam(params, 'accessToken', 'getMessage');
       const messageId = requireParam(params, 'messageId', 'getMessage');
 
-      const message = await getFullMessage(messageId, accessToken);
-      const parts = collectParts(message.payload, { text: '', html: '', attachments: [] });
+      return readMessage(await getFullMessage(messageId, accessToken));
+    },
+
+    async getThread(params) {
+      const accessToken = requireParam(params, 'accessToken', 'getThread');
+      const threadId = requireParam(params, 'threadId', 'getThread');
+
+      const thread = await (
+        await gmailFetch(`${GMAIL_URL}/threads/${encodeURIComponent(threadId)}?format=full`, accessToken)
+      ).json();
+      const messages = (thread.messages ?? []).map(readMessage);
       return {
-        ...summarize(message),
-        text: parts.text,
-        html: parts.html,
-        attachments: parts.attachments.map(({ filename, mimeType, size }) => ({ filename, mimeType, size })),
+        id: thread.id,
+        subject: messages[0]?.subject ?? '',
+        messageCount: messages.length,
+        unread: messages.some((m) => m.unread),
+        messages,
       };
     },
 
@@ -543,10 +652,38 @@ export default {
       return { id: messageId, trashed: true };
     },
 
+    async untrashMessage(params) {
+      const accessToken = requireParam(params, 'accessToken', 'untrashMessage');
+      const messageId = requireParam(params, 'messageId', 'untrashMessage');
+      const response = await gmailFetch(`${GMAIL_URL}/messages/${encodeURIComponent(messageId)}/untrash`, accessToken, {
+        method: 'POST',
+      });
+      const message = await response.json();
+      return { id: message.id ?? messageId, labelIds: message.labelIds ?? [] };
+    },
+
     async listLabels(params) {
       const accessToken = requireParam(params, 'accessToken', 'listLabels');
       const response = await gmailFetch(`${GMAIL_URL}/labels`, accessToken);
       return ((await response.json()).labels ?? []).map(({ id, name, type }) => ({ id, name, type }));
+    },
+
+    // Returns the existing label when one with that name is already there,
+    // so a workflow can run it every time to make sure its label exists.
+    async createLabel(params) {
+      const accessToken = requireParam(params, 'accessToken', 'createLabel');
+      const name = String(requireParam(params, 'name', 'createLabel')).trim();
+
+      const labels = (await (await gmailFetch(`${GMAIL_URL}/labels`, accessToken)).json()).labels ?? [];
+      const existing = labels.find((l) => l.name.toLowerCase() === name.toLowerCase());
+      if (existing) return { id: existing.id, name: existing.name, type: existing.type, created: false };
+
+      const response = await gmailFetch(`${GMAIL_URL}/labels`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({ name, labelListVisibility: 'labelShow', messageListVisibility: 'show' }),
+      });
+      const label = await response.json();
+      return { id: label.id, name: label.name, type: label.type ?? 'user', created: true };
     },
 
     async getProfile(params) {
@@ -597,7 +734,15 @@ export default {
       { name: 'maxResults', type: 'number', label: 'Max messages', default: 20, min: 1, max: 500 },
       { name: 'includeSpamTrash', type: 'boolean', label: 'Include spam and trash', default: false },
     ],
+    listDrafts: [
+      ACCESS_TOKEN_PARAM,
+      { name: 'query', type: 'string', label: 'Search', description: 'Gmail search words to narrow the drafts, e.g. "subject:proposal". Empty = all.' },
+      { name: 'maxResults', type: 'number', label: 'Max drafts', default: 20, min: 1, max: 500 },
+    ],
+    sendDraft: [ACCESS_TOKEN_PARAM, DRAFT_ID_PARAM],
+    deleteDraft: [ACCESS_TOKEN_PARAM, DRAFT_ID_PARAM],
     getMessage: [ACCESS_TOKEN_PARAM, MESSAGE_ID_PARAM],
+    getThread: [ACCESS_TOKEN_PARAM, THREAD_ID_PARAM],
     saveAttachments: [
       ACCESS_TOKEN_PARAM,
       MESSAGE_ID_PARAM,
@@ -619,28 +764,40 @@ export default {
     markAsRead: [ACCESS_TOKEN_PARAM, MESSAGE_ID_PARAM],
     markAsUnread: [ACCESS_TOKEN_PARAM, MESSAGE_ID_PARAM],
     trashMessage: [ACCESS_TOKEN_PARAM, MESSAGE_ID_PARAM],
+    untrashMessage: [ACCESS_TOKEN_PARAM, MESSAGE_ID_PARAM],
     listLabels: [ACCESS_TOKEN_PARAM],
+    createLabel: [
+      ACCESS_TOKEN_PARAM,
+      { name: 'name', type: 'string', label: 'Name', description: 'Use "/" to nest it, e.g. "Clients/Acme".', required: true },
+    ],
     getProfile: [ACCESS_TOKEN_PARAM],
   },
 
   returns: {
     sendEmail: 'object',
     createDraft: 'object',
+    listDrafts: 'array',
+    sendDraft: 'object',
+    deleteDraft: 'object',
     replyToMessage: 'object',
     searchMessages: 'array',
     getMessage: 'object',
+    getThread: 'object',
     saveAttachments: 'array',
     modifyLabels: 'object',
     markAsRead: 'object',
     markAsUnread: 'object',
     trashMessage: 'object',
+    untrashMessage: 'object',
     listLabels: 'array',
+    createLabel: 'object',
     getProfile: 'object',
   },
 
   docs: {
     sendEmail: {
-      description: 'Sends an email with a text and/or HTML body and optional file attachments.',
+      description:
+        'Sends an email with a text and/or HTML body and optional file attachments, optionally with a sender name or a "Send mail as" alias.',
       example:
         "- group: gmail\n  name: sendEmail\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    to: 'ana@example.com'\n    subject: 'Weekly report'\n    text: 'The report is attached.'\n    attachments: './report.pdf'\n  destination: sent",
     },
@@ -648,6 +805,21 @@ export default {
       description: 'Saves an email as a draft in Gmail, to review and send yourself.',
       example:
         "- group: gmail\n  name: createDraft\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    to: 'ana@example.com'\n    subject: 'Proposal'\n    html: '<p>Hi Ana,</p>'\n  destination: draft",
+    },
+    listDrafts: {
+      description: 'Lists your drafts, newest first, with id, to, subject, date and snippet.',
+      example:
+        "- group: gmail\n  name: listDrafts\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    query: 'subject:proposal'\n  destination: drafts",
+    },
+    sendDraft: {
+      description: 'Sends a saved draft as it is and removes it from Drafts.',
+      example:
+        "- group: gmail\n  name: sendDraft\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    draftId: '{{ draft.id }}'\n  destination: sent",
+    },
+    deleteDraft: {
+      description: 'Deletes a draft for good (Gmail has no trash for drafts).',
+      example:
+        "- group: gmail\n  name: deleteDraft\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    draftId: '{{ drafts.first.id }}'",
     },
     replyToMessage: {
       description: 'Replies in the same thread, to the sender (or everyone with "Reply all").',
@@ -664,6 +836,12 @@ export default {
       description: 'Reads one message: headers, text and HTML bodies, and the names of its attachments.',
       example:
         "- group: gmail\n  name: getMessage\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    messageId: '{{ emails.first.id }}'\n  destination: email",
+    },
+    getThread: {
+      description:
+        'Reads a whole conversation: every message in order, each with headers, text and HTML bodies, and attachment names.',
+      example:
+        "- group: gmail\n  name: getThread\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    threadId: '{{ emails.first.threadId }}'\n  destination: thread",
     },
     saveAttachments: {
       description: "Saves a message's attachments to a folder and returns their paths.",
@@ -690,10 +868,20 @@ export default {
       example:
         "- group: gmail\n  name: trashMessage\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    messageId: '{{ emails.first.id }}'",
     },
+    untrashMessage: {
+      description: 'Takes a message out of the trash.',
+      example:
+        "- group: gmail\n  name: untrashMessage\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    messageId: '{{ emails.first.id }}'",
+    },
     listLabels: {
       description: "Lists the account's labels, Gmail's own and yours.",
       example:
         "- group: gmail\n  name: listLabels\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n  destination: labels",
+    },
+    createLabel: {
+      description: 'Creates a label, or returns the one that already has that name (created: false).',
+      example:
+        "- group: gmail\n  name: createLabel\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    name: 'Processed'\n  destination: label",
     },
     getProfile: {
       description: "Returns the signed-in account's email address and message counts.",

@@ -1,0 +1,10 @@
+changelog:
+  - version: 1.1.0
+    date: 2026-11-25
+    notes: >-
+      First release. Sends email with text and/or HTML bodies, attachments, and an optional
+      sender name or "Send mail as" alias; replies in the thread (or to everyone); searches
+      with Gmail's own search syntax; reads single messages and whole threads; saves
+      attachments to a folder; creates, lists, sends and deletes drafts; creates labels and
+      adds or removes them (archive by removing INBOX); marks read or unread; moves messages
+      to the trash and back.
