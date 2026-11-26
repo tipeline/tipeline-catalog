@@ -1,0 +1,7 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-25
+    notes: >-
+      First release. Restores a Drupal site's database (.sql or .sql.gz) or files (.tar.gz)
+      from a backup on this computer or Google Drive, after someone approves it. Backs up
+      the current state first, so every restore can be undone.

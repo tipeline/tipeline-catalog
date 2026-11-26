@@ -371,10 +371,12 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 18 hub workflows, listed in README.md. No
+- 23 plugins (versions in each `index.mjs`) and 21 hub workflows, listed in README.md. No
   apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
-  2026-11-24) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24).
+  2026-11-24) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
+  `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
+  the restore needs Core's fix for resuming approved runs with empty live variables).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **Only `drupal`, `drush`, `google-drive` and `google-docs` have run against the real

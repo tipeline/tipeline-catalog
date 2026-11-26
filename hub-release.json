@@ -1,5 +1,6 @@
 {
   "plugins": ["drupal", "drush", "google-drive", "google-docs"],
-  "workflows": ["drupal-login-link", "drupal-health-summary"],
+  "workflows": ["drupal-login-link", "drupal-health-summary", "drupal-database-backup", "drupal-files-backup",
+    "drupal-restore-backup"],
   "apps": []
 }
