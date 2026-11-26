@@ -37,7 +37,7 @@ pipeline:
         statements:
           - actions:
               - { group: system, name: runApplication }
-    - { group: api, name: auth, params: { authEndpoint: 'https://accounts.example.com/o', token: '{{ _env.CLIENT_ID }}' } }
+    - { group: api, name: auth, params: { authEndpoint: 'https://accounts.example.com/o', token: '{{ _env.CLIENT_ID }}', scopes: ['{{ _env.HOME }}'] } }
     - { group: file, name: write, disabled: true }
 `);
   write('apps/board.yml', `version: 1.0.0
