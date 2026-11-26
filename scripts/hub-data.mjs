@@ -137,6 +137,8 @@ function hostOf(value) {
   }
 }
 
+const SYSTEM_ENV = new Set(['HOME', 'USERPROFILE', 'USER', 'USERNAME', 'PATH', 'TMPDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA']);
+
 /** Sign-ins and environment values a run needs. */
 function credentialsOf(doc, variables) {
   const found = new Map();
@@ -151,7 +153,11 @@ function credentialsOf(doc, variables) {
     const label = hostOf(step.params?.authEndpoint);
     found.set(`${type}:${label}`, { type, label });
   });
-  const addEnv = (name) => found.set(`env:${name}`, { type: 'env', label: name });
+  // Values every system already has (the Drupal backup workflows read HOME to find
+  // the home folder) aren't something the user sets, so they aren't listed.
+  const addEnv = (name) => {
+    if (!SYSTEM_ENV.has(name)) found.set(`env:${name}`, { type: 'env', label: name });
+  };
   const walkValues = (value) => {
     if (typeof value === 'string') {
       for (const match of value.matchAll(/\b_env\.([A-Za-z_][A-Za-z0-9_]*)/g)) addEnv(match[1]);
