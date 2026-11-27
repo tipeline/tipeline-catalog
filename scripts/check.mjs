@@ -16,6 +16,7 @@
 //
 // Release list: hub-release.json names items that exist, and a released
 // workflow or app doesn't need a plugin or workflow that isn't released.
+// Featured list: hub-featured.json names items that exist, each once.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -35,6 +36,7 @@ import {
 } from './lib.mjs';
 import { listingProblems } from './hub-data.mjs';
 import { readRelease, releaseProblems, releaseKey } from './release.mjs';
+import { readFeatured, featuredProblems } from './featured.mjs';
 
 const PARAM_TYPES = ['string', 'number', 'boolean', 'date', 'html', 'variable'];
 const RETURN_TYPES = ['any', 'string', 'number', 'boolean', 'object', 'array', 'date'];
@@ -337,6 +339,20 @@ try {
   for (const problem of releaseProblems(release, items, needs)) error('hub-release.json', problem);
 } catch (err) {
   error('hub-release.json', err.message);
+}
+
+// ---------------------------------------------------------------------------
+// Featured list (hub-featured.json)
+// ---------------------------------------------------------------------------
+
+try {
+  const items = [
+    ...pluginDirs().map((dir) => ({ type: 'plugin', identifier: path.basename(dir) })),
+    ...hubYamlItems().map(({ type, file }) => ({ type, identifier: identifierOf(file) })),
+  ];
+  for (const problem of featuredProblems(readFeatured(), items)) error('hub-featured.json', problem);
+} catch (err) {
+  error('hub-featured.json', err.message);
 }
 
 // ---------------------------------------------------------------------------
