@@ -1,0 +1,7 @@
+changelog:
+  - version: 1.0.1
+    date: 2026-11-27
+    notes: >-
+      First release. Lists the unread emails in your Gmail inbox from the last few days,
+      optionally only from one sender, with sender, subject, date and a short preview of
+      each, how many there are, and a summary.
