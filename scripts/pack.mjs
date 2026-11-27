@@ -10,7 +10,8 @@
 //   npm run pack                 → dist/hub
 //   npm run pack -- --out <dir>
 //
-// Identifiers are folder/file names. Each item gets a sha256 checksum, which
+// Identifiers are folder/file names. Items on hub-featured.json get `featured`
+// with their position there (see scripts/featured.mjs). Each item gets a sha256 checksum, which
 // Core verifies before installing. updatedAt is kept from the previous pack
 // while an item's version is unchanged, so it means "this version came out".
 import fs from 'node:fs';
@@ -29,6 +30,7 @@ import {
   imageFor,
   PLUGIN_EXCLUDES,
 } from './lib.mjs';
+import { readFeatured, featuredPositions } from './featured.mjs';
 
 export async function pack(outDir) {
   const check = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check.mjs')], { encoding: 'utf8' });
@@ -55,6 +57,7 @@ export async function pack(outDir) {
     return before && before.version === version && before.updatedAt ? before.updatedAt : now;
   };
 
+  const featured = featuredPositions(readFeatured());
   const items = [];
 
   for (const dir of pluginDirs()) {
@@ -79,6 +82,7 @@ export async function pack(outDir) {
       checksum: sha256(zipPath),
       image: copyImage(imageFor('plugin', dir), identifier, 'plugin'),
       group: definition.group,
+      featured: featured.get(`plugin:${identifier}`),
     });
   }
 
@@ -98,6 +102,7 @@ export async function pack(outDir) {
       file,
       checksum: sha256(path.join(outDir, file)),
       image: copyImage(imageFor(type, source), identifier, type),
+      featured: featured.get(`${type}:${identifier}`),
     });
   }
 
