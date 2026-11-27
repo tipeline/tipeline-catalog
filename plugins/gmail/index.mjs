@@ -398,7 +398,7 @@ const COMPOSE_PARAMS = [
   },
   { name: 'cc', type: 'string', label: 'Cc', description: 'Comma-separated addresses.' },
   { name: 'bcc', type: 'string', label: 'Bcc', description: 'Comma-separated addresses.' },
-  { name: 'text', type: 'string', label: 'Text', description: 'Plain-text body. Give text, html, or both.' },
+  { name: 'text', type: 'string', component: 'textarea', label: 'Text', description: 'Plain-text body. Give text, html, or both.' },
   { name: 'html', type: 'html', label: 'HTML', description: 'HTML body. With text too, mail apps pick the one they show.' },
   {
     name: 'attachments',
@@ -416,7 +416,7 @@ export default {
   description:
     'Sends, replies to, searches, reads, labels and trashes Gmail messages, reads threads, manages drafts and labels, and saves attachments.',
   author: 'Tipeline',
-  version: '1.1.0',
+  version: '1.1.1',
   image: 'image.png',
 
   actions: {

@@ -35,6 +35,7 @@ workflows/<id>.yml       hub workflows   (optional <id>.png next to it)
 apps/<id>.yml            hub apps        (workflows only as { hub: <workflow id> })
 listings/<plugins|workflows|apps>/<id>/   optional hub page extras: listing.yml, guide.md, images
 hub-release.json         the release list: which items publish:hub puts on hub.tipeline.com
+hub-featured.json        the featured list: what Tipeline's Home suggests first, in order
 scripts/                 check, sync, pack, publish
 ```
 
@@ -213,6 +214,19 @@ from the hub. `publish:local` ignores the list, so you can test anything locally
 fails when the list names an item that doesn't exist, or releases a workflow without its
 plugin or an app without its workflows. To release a new item, add it to the list in the
 pull request that takes it to `main`, after you've tested it.
+
+**`hub-featured.json` decides what Tipeline promotes**, in order:
+
+```json
+["plugins/gmail", "plugins/google-drive", "plugins/google-docs", "plugins/drupal"]
+```
+
+`pack` gives each listed item `featured: <position>` in `hub.json` (1 first). Tipeline's Home
+shows the first four someone hasn't installed under **Suggested from the Hub**, and the Hub
+browser labels them **Featured**. Changing the list needs no version bump: the next publish
+refreshes the entries (except an item changed without a bump, which the hub keeps as it was).
+An item that isn't released isn't on the public hub, and the others keep their order. `check`
+fails when the list names an item that doesn't exist or names one twice.
 
 1. **Make the change and bump the version** (by hand):
    - Plugin: `version` in `index.mjs` **and** `package.json`. `check` fails when they differ.
@@ -444,7 +458,7 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 
 | Command | What it does |
 |---|---|
-| `npm run check` | Plugins load the way Core loads them; exports are complete; versions agree; params build into Core's schema; docs examples and every plugin step in a workflow pass that schema; apps only use hub workflows; `hub-release.json` names real items and releases what they need. |
+| `npm run check` | Plugins load the way Core loads them; exports are complete; versions agree; params build into Core's schema; docs examples and every plugin step in a workflow pass that schema; apps only use hub workflows; `hub-release.json` names real items and releases what they need; `hub-featured.json` names real items, once each. |
 | `npm run check -- --cli` | Also runs `tipeline workflow validate` on every YAML (core steps, variables). Core must be running. |
 | `npm test` | Plugin and publishing unit tests. |
 | `npm run sync [-- <id> ...]` | Copies plugins into `~/.tipeline/plugins/<id>`. |
