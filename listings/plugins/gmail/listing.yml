@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.1.1
+    date: 2026-11-25
+    notes: >-
+      The Text body field on Send email, Create draft and Reply is now a multi-line box.
   - version: 1.1.0
     date: 2026-11-25
     notes: >-
