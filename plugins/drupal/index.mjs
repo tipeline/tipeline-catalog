@@ -342,11 +342,11 @@ const OPTIONAL_CONTENT_TYPE_PARAM = {
 
 export default {
   group: 'drupal',
-  name: 'Drupal Plugin',
+  name: 'Drupal',
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.4',
+  version: '1.0.5',
   image: 'image.png',
 
   actions: {
