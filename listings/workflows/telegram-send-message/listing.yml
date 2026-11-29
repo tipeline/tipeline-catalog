@@ -1,0 +1,7 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-29
+    notes: >-
+      First release. Sends a text message (HTML formatting works) from your Telegram bot to a
+      person, group or channel, optionally without a notification sound, and returns the
+      message id and a summary. Other workflows can call it to send notifications.

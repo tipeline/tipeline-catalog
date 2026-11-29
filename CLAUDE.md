@@ -371,13 +371,14 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 21 hub workflows, listed in README.md. No
+- 23 plugins (versions in each `index.mjs`) and 22 hub workflows, listed in README.md. No
   apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
-  the restore needs Core's fix for resuming approved runs with empty live variables), and
-  `gmail-unread-emails` (1.0.1, 2026-11-27).
+  the restore needs Core's fix for resuming approved runs with empty live variables),
+  `gmail-unread-emails` (1.0.1, 2026-11-27), and `telegram-send-message` and
+  `telegram-ask-approval` (1.0.0, 2026-11-29).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **Only `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`,

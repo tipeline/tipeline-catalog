@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-11-29
+    notes: >-
+      First release. Asks a person or group on Telegram to approve or decline, with buttons,
+      and waits up to a day for the answer. Returns approved, declined or timeout, who
+      answered, and a summary, and updates the message to show the decision. Can limit who
+      may answer.
