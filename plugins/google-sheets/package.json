@@ -1,6 +1,6 @@
 {
   "name": "tipeline-plugin-google-sheets",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Google Sheets rows and spreadsheets (Sheets API v4) for Tipeline.",
