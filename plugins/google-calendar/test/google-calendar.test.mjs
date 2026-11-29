@@ -129,6 +129,21 @@ test('freeBusy returns busy times per calendar, with errors', async () => {
   }));
   const result = await actions.freeBusy({ accessToken: token, calendars: 'primary, ana@example.com', from: '2026-11-03' });
   assert.deepEqual(fetchMock.calls[0].json().items, [{ id: 'primary' }, { id: 'ana@example.com' }]);
+  assert.equal(fetchMock.calls[0].json().timeZone, undefined);
   assert.equal(result[0].busy.length, 1);
+  assert.equal(result[0].available, false);
   assert.equal(result[1].error, 'notFound');
+  assert.equal(result[1].available, false, 'an unreadable calendar is never reported free');
+});
+
+test('freeBusy reports a free calendar as available and passes the time zone', async () => {
+  fetchMock = mockFetch(() => ({ json: { calendars: { primary: { busy: [] } } } }));
+  const result = await actions.freeBusy({
+    accessToken: token,
+    from: '2026-11-03T15:00',
+    to: '2026-11-03T16:00',
+    timeZone: 'America/Costa_Rica',
+  });
+  assert.equal(fetchMock.calls[0].json().timeZone, 'America/Costa_Rica');
+  assert.deepEqual(result, [{ calendarId: 'primary', available: true, busy: [] }]);
 });
