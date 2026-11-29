@@ -138,3 +138,199 @@ test('updateRange refuses objects', async () => {
     /use updateRow/
   );
 });
+
+// ---- 1.1.0: upsert, update by match, delete rows/columns/tabs, keep header
+
+const TABS = { sheets: [{ properties: { sheetId: 0, title: 'Sheet1', gridProperties: { rowCount: 50 } } }, { properties: { sheetId: 77, title: 'My Orders', gridProperties: { rowCount: 120 } } }] };
+
+test('upsertRows updates rows whose key matches and appends the rest', async () => {
+  fetchMock = mockFetch((call) => {
+    if (call.method === 'GET') {
+      return {
+        json: {
+          range: "'Customers'!A1:C4",
+          values: [['Email', 'Name', 'Total'], ['ana@x.com', 'Ana', '10'], ['bo@x.com', 'Bo', '5'], ['ana@x.com', 'Ana dup', '1']],
+        },
+      };
+    }
+    if (call.url.pathname.endsWith(':append')) return { json: { updates: { updatedRange: "'Customers'!A5:C6" } } };
+    return { json: { totalUpdatedCells: 6 } };
+  });
+
+  const result = await actions.upsertRows({
+    accessToken: token,
+    spreadsheetId: 'id',
+    sheet: 'Customers',
+    keyColumn: 'Email',
+    rows: JSON.stringify([
+      { Email: ' ana@x.com ', Total: 12 },
+      { Email: 'cy@x.com', Name: 'Cy' },
+      { Email: 'di@x.com', Name: 'Di' },
+      { Email: 'cy@x.com', Total: 3 },
+    ]),
+  });
+
+  assert.deepEqual(result, {
+    updated: 2,
+    appended: 2,
+    rows: [
+      { key: 'ana@x.com', row: 2, action: 'updated' },
+      { key: 'ana@x.com', row: 4, action: 'updated' },
+      { key: 'cy@x.com', row: 5, action: 'appended' },
+      { key: 'di@x.com', row: 6, action: 'appended' },
+    ],
+  });
+  const [, update, append] = fetchMock.calls;
+  assert.equal(update.url.pathname, '/v4/spreadsheets/id/values:batchUpdate');
+  assert.deepEqual(update.json(), {
+    valueInputOption: 'USER_ENTERED',
+    data: [
+      { range: "'Customers'!A2", values: [[null, null, 12]] },
+      { range: "'Customers'!A4", values: [[null, null, 12]] },
+    ],
+  });
+  // Duplicate keys in the input merge into one row, later values winning.
+  assert.deepEqual(append.json().values, [['cy@x.com', 'Cy', 3], ['di@x.com', 'Di', null]]);
+});
+
+test('upsertRows checks the key column and that rows are objects', async () => {
+  fetchMock = mockFetch(() => ({ json: { values: [['Email', 'Name']] } }));
+  await assert.rejects(
+    actions.upsertRows({ accessToken: token, spreadsheetId: 'id', sheet: 'S', keyColumn: 'Id', rows: [{ Id: 1 }] }),
+    /no column named "Id" in the first row \(columns: Email, Name\)/
+  );
+  await assert.rejects(
+    actions.upsertRows({ accessToken: token, spreadsheetId: 'id', sheet: 'S', keyColumn: 'Email', rows: [{ Name: 'x' }] }),
+    /every row needs a value in "Email"/
+  );
+  await assert.rejects(
+    actions.upsertRows({ accessToken: token, spreadsheetId: 'id', sheet: 'S', keyColumn: 'Email', rows: [['a', 'b']] }),
+    /"rows" must be objects keyed by column name/
+  );
+});
+
+test('upsertRows with only matches makes no append call', async () => {
+  fetchMock = mockFetch((call) =>
+    call.method === 'GET' ? { json: { range: 'S!A1:B2', values: [['Id', 'V'], ['1', 'a']] } } : { json: {} }
+  );
+  const result = await actions.upsertRows({ accessToken: token, spreadsheetId: 'id', sheet: 'S', keyColumn: 'Id', rows: { Id: 1, V: 'b' } });
+  assert.equal(result.appended, 0);
+  assert.equal(fetchMock.calls.length, 2);
+});
+
+test('updateMatchingRows updates every match in one request', async () => {
+  fetchMock = mockFetch((call) =>
+    call.method === 'GET'
+      ? { json: { range: "'Orders'!A1:B4", values: [['Id', 'Status'], ['1', 'Unpaid'], ['2', 'Paid'], ['3', 'unpaid']] } }
+      : { json: { totalUpdatedCells: 4 } }
+  );
+  const result = await actions.updateMatchingRows({
+    accessToken: token,
+    spreadsheetId: 'id',
+    sheet: 'Orders',
+    column: 'Status',
+    value: 'UNPAID',
+    values: '{"Status": "Sent"}',
+  });
+  assert.deepEqual(result, { matched: 2, rows: [2, 4], updatedCells: 4 });
+  assert.deepEqual(
+    fetchMock.calls[1].json().data.map((d) => d.range),
+    ["'Orders'!A2", "'Orders'!A4"]
+  );
+  assert.deepEqual(fetchMock.calls[1].json().data[0].values, [[null, 'Sent']]);
+});
+
+test('updateMatchingRows with no match writes nothing', async () => {
+  fetchMock = mockFetch(() => ({ json: { values: [['Id'], ['1']] } }));
+  const result = await actions.updateMatchingRows({ accessToken: token, spreadsheetId: 'id', sheet: 'S', column: 'Id', value: '9', values: { Id: 1 } });
+  assert.deepEqual(result, { matched: 0, rows: [], updatedCells: 0 });
+  assert.equal(fetchMock.calls.length, 1);
+});
+
+test('deleteRows takes numbers, ranges and rows, and deletes from the bottom up', async () => {
+  fetchMock = mockFetch((call) => (call.method === 'GET' ? { json: TABS } : { json: {} }));
+  const result = await actions.deleteRows({
+    accessToken: token,
+    spreadsheetId: SHEET_URL,
+    sheet: "'My Orders'",
+    rows: [{ _row: 5 }, '9-10', 6, 12, 5],
+  });
+  assert.deepEqual(result, { sheet: 'My Orders', deleted: 5, rows: [5, 6, 9, 10, 12] });
+  const { requests } = fetchMock.calls[1].json();
+  assert.equal(fetchMock.calls[1].url.pathname, '/v4/spreadsheets/abc123_XYZ-9:batchUpdate');
+  assert.deepEqual(
+    requests.map((r) => r.deleteDimension.range),
+    [
+      { sheetId: 77, dimension: 'ROWS', startIndex: 11, endIndex: 12 },
+      { sheetId: 77, dimension: 'ROWS', startIndex: 8, endIndex: 10 },
+      { sheetId: 77, dimension: 'ROWS', startIndex: 4, endIndex: 6 },
+    ]
+  );
+});
+
+test('deleteRows accepts a comma list and rejects what is not a row number', async () => {
+  fetchMock = mockFetch((call) => (call.method === 'GET' ? { json: TABS } : { json: {} }));
+  const result = await actions.deleteRows({ accessToken: token, spreadsheetId: 'id', rows: '3, 4' });
+  assert.equal(result.sheet, 'Sheet1');
+  assert.deepEqual(result.rows, [3, 4]);
+  await assert.rejects(
+    actions.deleteRows({ accessToken: token, spreadsheetId: 'id', rows: 'abc' }),
+    /"abc" is not a row number/
+  );
+  await assert.rejects(
+    actions.deleteRows({ accessToken: token, spreadsheetId: 'id', sheet: 'Nope', rows: 2 }),
+    /no tab named "Nope" \(tabs: Sheet1, My Orders\)/
+  );
+});
+
+test('deleteColumns takes names and letters; a name wins over letters', async () => {
+  fetchMock = mockFetch((call) => {
+    if (call.method === 'POST') return { json: {} };
+    if (call.url.pathname.includes('/values/')) return { json: { values: [['Name', 'ID', 'Notes', 'x', 'y']] } };
+    return { json: TABS };
+  });
+  const result = await actions.deleteColumns({ accessToken: token, spreadsheetId: 'id', sheet: 'My Orders', columns: 'ID, D:E, Notes' });
+  assert.deepEqual(result, {
+    sheet: 'My Orders',
+    deleted: 4,
+    columns: [
+      { letter: 'B', name: 'ID' },
+      { letter: 'C', name: 'Notes' },
+      { letter: 'D', name: 'x' },
+      { letter: 'E', name: 'y' },
+    ],
+  });
+  assert.equal(decodeURIComponent(fetchMock.calls[1].url.pathname), "/v4/spreadsheets/id/values/'My Orders'!1:1");
+  assert.deepEqual(fetchMock.calls[2].json().requests[0].deleteDimension.range, {
+    sheetId: 77,
+    dimension: 'COLUMNS',
+    startIndex: 1,
+    endIndex: 5,
+  });
+  await assert.rejects(
+    actions.deleteColumns({ accessToken: token, spreadsheetId: 'id', columns: 'Total Due' }),
+    /no column named "Total Due"/
+  );
+});
+
+test('clearRange with keepHeader clears from row 2 of the tab', async () => {
+  fetchMock = mockFetch((call) => (call.method === 'GET' ? { json: TABS } : { json: { clearedRange: "'My Orders'!A2:Z120" } }));
+  const result = await actions.clearRange({ accessToken: token, spreadsheetId: 'id', range: 'My Orders', keepHeader: 'true' });
+  assert.equal(result.clearedRange, "'My Orders'!A2:Z120");
+  assert.match(decodeURIComponent(fetchMock.calls[1].url.pathname), /values\/'My Orders'!2:120:clear$/);
+  await assert.rejects(
+    actions.clearRange({ accessToken: token, spreadsheetId: 'id', range: 'Orders!A1:C', keepHeader: true }),
+    /start it at row 2 instead/
+  );
+});
+
+test('deleteSheet finds the tab by name or id, and requires one', async () => {
+  fetchMock = mockFetch((call) => (call.method === 'GET' ? { json: TABS } : { json: {} }));
+  assert.deepEqual(await actions.deleteSheet({ accessToken: token, spreadsheetId: 'id', sheet: '77' }), {
+    id: 77,
+    title: 'My Orders',
+    deleted: true,
+  });
+  assert.deepEqual(fetchMock.calls[1].json(), { requests: [{ deleteSheet: { sheetId: 77 } }] });
+  await assert.rejects(actions.deleteSheet({ accessToken: token, spreadsheetId: 'id' }), /"sheet" param is required/);
+});

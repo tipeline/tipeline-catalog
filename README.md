@@ -51,7 +51,7 @@ scripts/                 check, sync, pack, publish
 | `google-calendar` | `googlecalendar` | Calendars, events (with Meet links), quick add, free/busy |
 | `google-docs` | `googledocs` | Create from Markdown/HTML, fill templates, read, edit, export |
 | `google-drive` | `googledrive` | List, upload, download/export, folders, move, copy, share, trash |
-| `google-sheets` | `googlesheets` | Read, find, append and update rows; spreadsheets and tabs |
+| `google-sheets` | `googlesheets` | Read, find, append, update and upsert rows; delete rows and columns; spreadsheets and tabs |
 | `hubspot` | `hubspot` | Contacts (search, upsert by email), companies, deals and stages, notes, associations |
 | `jira` | `jira` | JQL search, create, update, transition, assign, comment (Markdown ↔ ADF), delete |
 | `notion` | `notion` | Search, query databases, pages with plain property values, content as Markdown, trash |
@@ -80,7 +80,7 @@ each one gets its first real run. Plugins move to this list once their demo
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar` | the other 17 plugins |
+| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`, `google-sheets` | the other 16 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
