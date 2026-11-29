@@ -1,0 +1,9 @@
+changelog:
+  - version: 1.1.0
+    date: 2026-11-29
+    notes: >-
+      First release. Creates spreadsheets and reads their tabs; reads, finds, appends and
+      updates rows by column name; updates every row that matches a value; appends or
+      updates rows by a key column (upsert); writes and clears ranges, optionally keeping the
+      column names; deletes rows (by number or from findRows), columns (by name or letter)
+      and tabs.

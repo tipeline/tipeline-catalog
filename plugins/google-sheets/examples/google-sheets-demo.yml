@@ -1,10 +1,11 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Test: Google Sheets plugin'
 description: >
   Runs every googlesheets action against your account: creates a new spreadsheet called
   "Tipeline test …", writes column names, appends rows, reads them back, finds and updates
-  a row, adds and clears a tab, and prints the spreadsheet's link. Delete the spreadsheet
-  afterwards.
+  a row, updates rows by match, upserts rows by customer, deletes a row and a column, adds,
+  clears and deletes a tab, and prints the spreadsheet's link. It leaves that spreadsheet
+  behind (one "Orders" tab): delete it afterwards.
 
   Setup:
     1. npm run sync in tipeline-catalog, then turn the Google Sheets plugin on.
@@ -25,6 +26,12 @@ pipeline:
     - { type: array, name: rows, value: [] }
     - { type: array, name: unpaid, value: [] }
     - { type: object, name: updated, value: {} }
+    - { type: object, name: matched, value: {} }
+    - { type: object, name: upserted, value: {} }
+    - { type: array, name: reminded, value: [] }
+    - { type: object, name: deletedRows, value: {} }
+    - { type: object, name: deletedColumns, value: {} }
+    - { type: object, name: deletedTab, value: {} }
     - { type: object, name: tab, value: {} }
     - { type: object, name: cleared, value: {} }
     - { type: object, name: info, value: {} }
@@ -120,6 +127,69 @@ pipeline:
       destination: updated
 
     - group: googlesheets
+      name: updateMatchingRows
+      label: Mark every unpaid row as reminded
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        sheet: Orders
+        column: Status
+        value: unpaid
+        values: { Status: 'Reminded' }
+      destination: matched
+
+    - group: googlesheets
+      name: upsertRows
+      label: Update Ana and add Di
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        sheet: Orders
+        keyColumn: Customer
+        rows:
+          - { Customer: 'Ana', Total: 150 }
+          - { Customer: 'Di', Total: 42, Status: 'Unpaid' }
+      destination: upserted
+
+    - group: googlesheets
+      name: findRows
+      label: Find the reminded rows
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        range: Orders
+        column: Status
+        value: Reminded
+      destination: reminded
+
+    - group: googlesheets
+      name: deleteRows
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        sheet: Orders
+        rows: '{= reminded =}'
+      destination: deletedRows
+
+    - group: googlesheets
+      name: updateRange
+      label: Add a Note column
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        range: 'Orders!D1'
+        values: [['Note'], ['to be deleted']]
+
+    - group: googlesheets
+      name: deleteColumns
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        sheet: Orders
+        columns: Note
+      destination: deletedColumns
+
+    - group: googlesheets
       name: addSheet
       params:
         accessToken: '{{ googleToken.access_token }}'
@@ -134,15 +204,24 @@ pipeline:
         accessToken: '{{ googleToken.access_token }}'
         spreadsheetId: '{{ sheet.id }}'
         range: 'Scratch!A1'
-        values: [['to be cleared', 1], ['also cleared', 2]]
+        values: [['Kept header', 'B'], ['to be cleared', 1], ['also cleared', 2]]
 
     - group: googlesheets
       name: clearRange
       params:
         accessToken: '{{ googleToken.access_token }}'
         spreadsheetId: '{{ sheet.id }}'
-        range: 'Scratch!A1:B2'
+        range: Scratch
+        keepHeader: true
       destination: cleared
+
+    - group: googlesheets
+      name: deleteSheet
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ sheet.id }}'
+        sheet: Scratch
+      destination: deletedTab
 
     - group: googlesheets
       name: getSpreadsheet
@@ -157,4 +236,8 @@ pipeline:
         text: >
           {{ info.title }} has tabs {{ info.sheets | map: 'title' | join: ', ' }}.
           Read {{ rows | size }} rows; {{ unpaid | size }} were unpaid and row {{ updated.row }}
-          is now paid. Open it: {{ info.url }}
+          is now paid. {{ matched.matched }} unpaid row(s) were marked reminded; the upsert
+          updated {{ upserted.updated }} and appended {{ upserted.appended }}. Deleted rows
+          {{ deletedRows.rows | join: ', ' }}, column {{ deletedColumns.columns.first.name }},
+          cleared {{ cleared.clearedRange }} and deleted tab {{ deletedTab.title }}.
+          Open it: {{ info.url }}
