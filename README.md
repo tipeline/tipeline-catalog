@@ -61,7 +61,7 @@ scripts/                 check, sync, pack, publish
 | `slack` | `slack` | Messages and threads (text + blocks), files, reactions, channels, history, users |
 | `stripe` | `stripe` | Customers, payment links, payments, invoices, subscriptions, refunds |
 | `teams` | `teams` | Channel posts and replies, chat messages, teams, channels, chats |
-| `telegram` | `telegram` | Bot messages (HTML/Markdown, buttons), photos, documents, edits, updates |
+| `telegram` | `telegram` | Bot messages (HTML/Markdown, buttons), photos, documents, videos, audio, GIFs, stickers, albums, locations; edits, pins, deletes; updates, button answers, file downloads; group info and admin |
 | `trello` | `trello` | Boards, lists, cards: create, update, move, comment, checklists, archive |
 | `twilio` | `twilio` | SMS, WhatsApp, message history, voice calls that speak a text |
 
@@ -80,7 +80,7 @@ each one gets its first real run. Plugins move to this list once their demo
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`, `google-sheets` | the other 16 plugins |
+| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`, `google-sheets`, `telegram` | the other 15 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
@@ -178,7 +178,7 @@ tipeline stop && tipeline start
 | `gmail-demo.yml` | the "Tipeline test" label (reused next run); the test emails go to the trash |
 | `drupal-demo.yml` | nothing; it deletes its content (needs a Drupal site, see its description) |
 | `drush-demo.yml` | a database dump in `examples/downloads/` and re-exported config files; use a test site (see its description) |
-| `telegram-demo.yml` | nothing; it deletes its messages |
+| `telegram-demo.yml` | nothing in your chat; it deletes its messages. With `TELEGRAM_GROUP_ID`, Telegram's "changed the group name" notices in that group |
 | `slack-demo.yml` | nothing; it deletes its messages and file |
 | `discord-demo.yml` | a "Tipeline test thread" (archives itself after an hour) |
 | `github-demo.yml` | a closed test issue, the test commits, one Actions run |
@@ -420,7 +420,8 @@ Hub workflows that send email use Core's `email` action with `SMTP_HOST`, `SMTP_
 
 The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD_SERVER_ID`,
 `DISCORD_CHANNEL_ID`, `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
-`TRELLO_BOARD`, `JIRA_PROJECT`, `TWILIO_TO`, `TEAMS_TEAM`, `TEAMS_CHANNEL`, `TEAMS_CHAT_TO`.
+`TRELLO_BOARD`, `JIRA_PROJECT`, `TWILIO_TO`, `TEAMS_TEAM`, `TEAMS_CHANNEL`, `TEAMS_CHAT_TO`, and
+`TELEGRAM_GROUP_ID` (optional: a test group where the bot is an admin).
 
 ## Conventions
 

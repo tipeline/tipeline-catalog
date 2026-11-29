@@ -1,9 +1,19 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Test: Telegram plugin'
 description: >
-  Runs every telegram action with your bot: checks the token, reads the bot's new
-  messages, sends you a formatted message with buttons, edits it, sends a photo and a
-  document, then deletes all three messages. Leaves nothing behind in the chat.
+  Runs every telegram action with your bot except leaveChat: checks the token, reads the
+  bot's new messages, shows "typing…", sends you a message with buttons, waits 20
+  seconds for you to press "Press me" and answers the press, pins, edits and unpins the
+  message, sends a photo (and downloads it back), a document, a video, a GIF, an audio
+  file, a sticker, a location and an album, looks up the chat, then deletes every
+  message it sent. Leaves nothing behind in your chat.
+
+  Waiting for the press marks the bot's queued updates (messages and presses
+  it hasn't confirmed yet) as read, so use a test bot that no real workflow reads. If
+  you don't press in time, the answer is skipped. With TELEGRAM_GROUP_ID set, it also lists that group's admins, checks the
+  bot's membership, and renames the group and changes its description, then puts both
+  back (the bot must be an admin allowed to change info; Telegram leaves "changed the
+  group name" notices in the group).
 
   Setup:
     1. npm run sync in tipeline-catalog, then turn the Telegram plugin on.
@@ -12,17 +22,45 @@ description: >
     4. Put TELEGRAM_BOT_TOKEN=<token> in ~/.tipeline/.env. Run this once: the first
        message's chatId in the "Read new messages" step is your TELEGRAM_CHAT_ID. Add
        it to ~/.tipeline/.env too, and run again.
+    5. Running it from the desktop app: set "Sample files folder" to this examples
+       folder's full path.
+    6. Optional: add the bot to a test group as an admin, and put the group's ID
+       (-100…, from getUpdates after you write in the group) in TELEGRAM_GROUP_ID.
 author: Tipeline
 tags: [test, telegram]
 
 pipeline:
   variables:
+    - type: string
+      name: filesFolder
+      label: Sample files folder
+      description: >
+        The folder with sample.txt, sample.mp4, sample.mp3 and sample.webp (this demo's
+        examples folder). "." works when you run the file with the CLI; in the desktop
+        app, put the folder's full path, e.g. /path/to/tipeline-catalog/plugins/telegram/examples.
+      value: .
+      visibility: public
     - { type: object, name: bot, value: {} }
     - { type: object, name: inbox, value: {} }
     - { type: object, name: sent, value: {} }
+    - { type: number, name: pressFrom, value: 0 }
+    - { type: object, name: pressed, value: {} }
+    - { type: string, name: callbackId, value: '' }
+    - { type: object, name: answer, value: {} }
     - { type: object, name: edited, value: {} }
     - { type: object, name: photo, value: {} }
+    - { type: object, name: download, value: {} }
     - { type: object, name: document, value: {} }
+    - { type: object, name: video, value: {} }
+    - { type: object, name: animation, value: {} }
+    - { type: object, name: audio, value: {} }
+    - { type: object, name: sticker, value: {} }
+    - { type: object, name: location, value: {} }
+    - { type: array, name: album, value: [] }
+    - { type: object, name: chat, value: {} }
+    - { type: object, name: group, value: {} }
+    - { type: array, name: admins, value: [] }
+    - { type: object, name: botMember, value: {} }
 
   actions:
     - group: telegram
@@ -31,8 +69,7 @@ pipeline:
         botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
       destination: bot
 
-    # Left unread, so running the demo doesn't swallow messages a real
-    # workflow is waiting for.
+    # Left unread here, so the summary can count them.
     - group: telegram
       name: getUpdates
       label: Read new messages
@@ -42,16 +79,84 @@ pipeline:
       destination: inbox
 
     - group: telegram
+      name: sendChatAction
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        action: typing
+
+    - group: telegram
       name: sendMessage
       params:
         botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
         chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
-        text: '<b>Tipeline test</b> from {{ bot.username }}'
+        text: '<b>Tipeline test</b> from {{ bot.username }}. Press "Press me" within 20 seconds.'
         parseMode: HTML
         buttons:
           - { text: 'Tipeline', url: 'https://tipeline.com' }
           - { text: 'Press me', data: 'tipeline-test' }
       destination: sent
+
+    # Telegram returns queued updates right away instead of waiting, so the
+    # wait starts past them. That marks them read (the description says so).
+    # 0 = nothing queued: no offset needed.
+    - group: script
+      name: runScript
+      label: Start after the queued updates
+      params:
+        code: return Number(inbox?.nextOffset) || 0;
+        context:
+          inbox: '{= inbox =}'
+      destination: pressFrom
+
+    - group: telegram
+      name: getUpdates
+      label: Wait for the button press
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        offset: '{= pressFrom =}'
+        wait: 20
+      destination: pressed
+
+    - group: script
+      name: runScript
+      label: Find the press
+      params:
+        code: |
+          const press = (pressed?.updates ?? []).find(
+            (u) => u.type === 'callback_query' && u.messageId === sent.messageId
+          );
+          return press?.callbackId ?? '';
+        context:
+          pressed: '{= pressed =}'
+          sent: '{= sent =}'
+      destination: callbackId
+
+    - group: flow
+      name: ifConditional
+      label: The button was pressed
+      params:
+        firstOperand: '{{ callbackId }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: telegram
+            name: answerCallback
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              callbackId: '{{ callbackId }}'
+              text: 'Tipeline test: button works'
+            destination: answer
+
+    # Pinned only now: in a private chat the pin adds a "pinned a message"
+    # notice, which reaches the bot as an update and would end the wait above.
+    - group: telegram
+      name: pinMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ sent.messageId }}'
+        silent: true
 
     - group: telegram
       name: editMessage
@@ -64,25 +169,109 @@ pipeline:
       destination: edited
 
     - group: telegram
+      name: unpinMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ sent.messageId }}'
+
+    - group: telegram
       name: sendPhoto
       params:
         botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
         chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
-        photo: ../image.png
+        photo: '{{ filesFolder }}/../image.png'
         caption: Tipeline test photo
         silent: true
       destination: photo
+
+    - group: telegram
+      name: getFile
+      label: Download the photo back
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        fileId: '{{ photo.photoFileId }}'
+      destination: download
 
     - group: telegram
       name: sendDocument
       params:
         botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
         chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
-        document: sample.txt
+        document: '{{ filesFolder }}/sample.txt'
         filename: tipeline-test.txt
         caption: Tipeline test document
         silent: true
       destination: document
+
+    - group: telegram
+      name: sendVideo
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        video: '{{ filesFolder }}/sample.mp4'
+        caption: Tipeline test video
+        silent: true
+      destination: video
+
+    - group: telegram
+      name: sendAnimation
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        animation: '{{ filesFolder }}/sample.mp4'
+        caption: Tipeline test GIF
+        silent: true
+      destination: animation
+
+    - group: telegram
+      name: sendAudio
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        audio: '{{ filesFolder }}/sample.mp3'
+        title: Tipeline test tone
+        performer: Tipeline
+        silent: true
+      destination: audio
+
+    - group: telegram
+      name: sendSticker
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        sticker: '{{ filesFolder }}/sample.webp'
+        silent: true
+      destination: sticker
+
+    - group: telegram
+      name: sendLocation
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        latitude: 9.9281
+        longitude: -84.0907
+        silent: true
+      destination: location
+
+    - group: telegram
+      name: sendMediaGroup
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        media: |
+          {{ filesFolder }}/../image.png
+          {{ filesFolder }}/sample.mp4
+        caption: Tipeline test album
+        silent: true
+      destination: album
+
+    - group: telegram
+      name: getChat
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+      destination: chat
 
     - group: telegram
       name: deleteMessage
@@ -102,11 +291,115 @@ pipeline:
         botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
         chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
         messageId: '{{ document.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ video.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ animation.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ audio.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ sticker.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ location.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ album.first.messageId }}'
+    - group: telegram
+      name: deleteMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ _env.TELEGRAM_CHAT_ID }}'
+        messageId: '{{ album.last.messageId }}'
+
+    - group: flow
+      name: ifConditional
+      label: A test group is set
+      params:
+        firstOperand: '{{ _env.TELEGRAM_GROUP_ID }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: telegram
+            name: getChat
+            label: Look up the group
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              chatId: '{{ _env.TELEGRAM_GROUP_ID }}'
+            destination: group
+          - group: telegram
+            name: getChatAdmins
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              chatId: '{{ _env.TELEGRAM_GROUP_ID }}'
+            destination: admins
+          - group: telegram
+            name: getChatMember
+            label: Check the bot is a member
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              chatId: '{{ _env.TELEGRAM_GROUP_ID }}'
+              userId: '{{ bot.id }}'
+            destination: botMember
+          - group: telegram
+            name: setChatTitle
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              chatId: '{{ _env.TELEGRAM_GROUP_ID }}'
+              title: Tipeline test
+          - group: telegram
+            name: setChatTitle
+            label: Put the title back
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              chatId: '{{ _env.TELEGRAM_GROUP_ID }}'
+              title: '{{ group.title }}'
+          - group: telegram
+            name: setChatDescription
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              chatId: '{{ _env.TELEGRAM_GROUP_ID }}'
+              description: Tipeline test
+          - group: telegram
+            name: setChatDescription
+            label: Put the description back
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              chatId: '{{ _env.TELEGRAM_GROUP_ID }}'
+              description: '{{ group.description }}'
 
     - group: system
       name: message
       params:
         text: >
-          Bot @{{ bot.username }} works. It has {{ inbox.count }} unread updates. Sent, edited
-          and deleted message {{ sent.messageId }}, photo {{ photo.messageId }} and document
-          {{ document.messageId }} in chat {{ sent.chatId }}.
+          Bot @{{ bot.username }} works. It has {{ inbox.count }} unread updates. In
+          {{ chat.type }} chat {{ chat.id }} ({{ chat.title }}) it sent, edited, pinned and
+          unpinned message {{ sent.messageId }}, then sent a photo (downloaded back:
+          {{ download.size }} bytes, {{ download.mimeType }}), a document, a video, a GIF, an
+          audio file, a sticker, a location and a {{ album.size }}-file album, and deleted all
+          of them. Button press answered: {{ answer.answered | default: "no (not pressed within
+          20 seconds)" }}. Test group: {{ group.title | default:
+          "not set" }}{% if group.id %}, {{ admins.size }} admins, bot is {{ botMember.status
+          }}, title and description changed and put back{% endif %}.

@@ -1,0 +1,9 @@
+changelog:
+  - version: 1.1.0
+    date: 2026-11-29
+    notes: >-
+      First release. Sends messages (HTML or Markdown, with buttons), photos, documents,
+      videos, audio, GIFs, stickers, albums and locations; shows "typing…"; edits, pins,
+      unpins and deletes messages. Reads what people send the bot and answers their button
+      presses, downloads the files they send, and looks up and manages groups: info, admins,
+      members, title, description, leave.
