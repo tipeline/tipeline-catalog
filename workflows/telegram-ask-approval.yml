@@ -1,0 +1,289 @@
+version: 1.0.0
+name: 'Telegram: Ask for approval and get the answer'
+description: |
+  Asks a person or group on Telegram to approve or decline something, with buttons under
+  the message, and waits for the answer. Returns whether it was approved, who answered and
+  when, and a summary; if nobody answers in time, it returns "timeout". The message is
+  then updated to show the decision, without the buttons.
+
+  Use it before a risky step (a restore, a deploy, a payment): call it from another
+  workflow and continue only when "approved" is true. "Who can answer" limits the buttons to
+  certain people in a group.
+
+  Needs the Telegram plugin (group telegram) from the hub and a bot token from @BotFather
+  in TELEGRAM_BOT_TOKEN (~/.tipeline/.env). The person must have pressed Start in the bot;
+  their chat id is in TELEGRAM_CHAT_ID if you set one. While it waits, it reads the bot's
+  updates and marks them read, so other messages the bot gets in the meantime are skipped:
+  don't run another workflow that reads the same bot at the same time.
+author: Tipeline
+tags: [telegram, approval, approve, confirm, confirmation, decline, ask, wait, human in the loop, button, bot]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: chat
+      label: Chat
+      description: Chat id (a number; groups start with -100) or @channelname. Empty = TELEGRAM_CHAT_ID.
+      value: ''
+      visibility: public
+    - type: string
+      name: question
+      label: Question
+      description: 'What to approve. HTML formatting works: <b>bold</b>, <i>italic</i>, <a href="https://…">links</a>.'
+      value: ''
+      required: true
+      visibility: public
+    - type: number
+      name: waitMinutes
+      label: Wait (minutes)
+      description: How long to wait for an answer, 1 to 1440. Empty = 10.
+      value: 10
+      visibility: public
+    - type: string
+      name: approvers
+      label: Who can answer
+      description: User ids or @usernames, separated by commas. Others who press get a notice and are ignored. Empty = anyone in the chat.
+      value: ''
+      visibility: public
+    - type: string
+      name: approveLabel
+      label: Approve button
+      description: Empty = "✅ Approve".
+      value: ''
+      visibility: public
+    - type: string
+      name: declineLabel
+      label: Decline button
+      description: Empty = "❌ Decline". Type "none" for an approve-only message.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: The decision, who made it and when.
+      value: ''
+      visibility: public
+      output: true
+    - type: boolean
+      name: approved
+      label: Approved
+      description: True only when someone allowed pressed Approve in time.
+      value: false
+      visibility: public
+      output: true
+    - type: string
+      name: decision
+      label: Decision
+      description: approved, declined or timeout.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: answeredBy
+      label: Answered by
+      description: Name (and @username) of the person who answered. Empty on timeout.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: messageId
+      label: Message ID
+      description: Telegram's id for the question message.
+      value: 0
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: setup, value: {}, visibility: private }
+    - { type: object, name: sent, value: {}, visibility: private }
+    - { type: object, name: state, value: { decision: waiting }, visibility: private }
+    - { type: object, name: batch, value: {}, visibility: private }
+    - { type: object, name: outcome, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Get ready
+      params:
+        code: |
+          const chatId = String(chat || fallback || '').trim();
+          if (!chatId) throw new Error('Pass a chat id, or set TELEGRAM_CHAT_ID in ~/.tipeline/.env');
+          const minutes = Math.min(Math.max(Number(waitMinutes) || 10, 1), 1440);
+          const buttons = [{ text: approveLabel || '✅ Approve', data: 'approve' }];
+          if (String(declineLabel).trim().toLowerCase() !== 'none') {
+            buttons.push({ text: declineLabel || '❌ Decline', data: 'decline' });
+          }
+          const allowed = String(approvers || '')
+            .split(/[\n,]/)
+            .map((s) => s.trim().replace(/^@/, '').toLowerCase())
+            .filter(Boolean);
+          return { chatId, minutes, buttons, allowed, startedAt: Date.now(), deadline: Date.now() + minutes * 60000 };
+        context:
+          chat: '{{ chat }}'
+          fallback: '{{ _env.TELEGRAM_CHAT_ID }}'
+          waitMinutes: '{{ waitMinutes }}'
+          approvers: '{{ approvers }}'
+          approveLabel: '{{ approveLabel }}'
+          declineLabel: '{{ declineLabel }}'
+      destination: setup
+
+    - group: telegram
+      name: sendMessage
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ setup.chatId }}'
+        text: '{{ question }}'
+        parseMode: HTML
+        buttons: '{= setup.buttons =}'
+      destination: sent
+
+    # Telegram holds each getUpdates call open up to 30 seconds, so this loops
+    # about twice a minute until someone answers or the time is up.
+    - group: flow
+      name: conditionalLoop
+      label: Wait for the answer
+      params:
+        firstOperand: '{{ state.decision }}'
+        compareAs: string
+        operator: eq
+        secondOperand: waiting
+        actions:
+          - group: telegram
+            name: getUpdates
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              wait: 30
+            destination: batch
+
+          - group: script
+            name: runScript
+            label: Check the presses
+            params:
+              code: |
+                const presses = (batch?.updates ?? []).filter(
+                  (u) => u.type === 'callback_query' && u.messageId === messageId && ['approve', 'decline'].includes(u.data)
+                );
+                const allowedTo = (from) =>
+                  !setup.allowed.length ||
+                  setup.allowed.includes(String(from?.id)) ||
+                  setup.allowed.includes(String(from?.username ?? '').toLowerCase());
+                const answer = presses.find((p) => allowedTo(p.from));
+                const ignored = presses.find((p) => !allowedTo(p.from));
+                const base = { ignoredCallbackId: ignored?.callbackId ?? '' };
+                if (answer) {
+                  const name = answer.from?.name || 'Someone';
+                  return {
+                    ...base,
+                    decision: answer.data === 'approve' ? 'approved' : 'declined',
+                    callbackId: answer.callbackId,
+                    answeredBy: answer.from?.username ? `${name} (@${answer.from.username})` : name,
+                    answeredByName: name,
+                    answeredAt: new Date().toISOString(),
+                  };
+                }
+                if (Date.now() >= setup.deadline) return { ...base, decision: 'timeout', callbackId: '', answeredBy: '' };
+                return { ...base, decision: 'waiting' };
+              context:
+                batch: '{= batch =}'
+                setup: '{= setup =}'
+                messageId: '{= sent.messageId =}'
+            destination: state
+
+          - group: flow
+            name: ifConditional
+            label: Someone else pressed
+            params:
+              firstOperand: '{{ state.ignoredCallbackId }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: telegram
+                  name: answerCallback
+                  params:
+                    botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+                    callbackId: '{{ state.ignoredCallbackId }}'
+                    text: "You can't answer this one."
+                    showAlert: true
+
+    - group: script
+      name: runScript
+      label: Write the outcome
+      params:
+        code: |
+          const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const minutes = Math.max(1, Math.round((Date.now() - setup.startedAt) / 60000));
+          const lines = {
+            approved: `✅ Approved by ${escape(state.answeredByName)}`,
+            declined: `❌ Declined by ${escape(state.answeredByName)}`,
+            timeout: `⏱ No answer within ${setup.minutes} minute${setup.minutes === 1 ? '' : 's'}`,
+          };
+          const summaries = {
+            approved: `Approved by ${state.answeredBy} at ${state.answeredAt}, after about ${minutes} min.`,
+            declined: `Declined by ${state.answeredBy} at ${state.answeredAt}, after about ${minutes} min.`,
+            timeout: `Nobody answered within ${setup.minutes} min; treated as not approved.`,
+          };
+          return {
+            text: `${question}\n\n${lines[state.decision]}`,
+            notice: state.decision === 'approved' ? 'Approved' : 'Declined',
+            summary: summaries[state.decision],
+            approved: state.decision === 'approved',
+          };
+        context:
+          question: '{{ question }}'
+          setup: '{= setup =}'
+          state: '{= state =}'
+      destination: outcome
+
+    - group: flow
+      name: ifConditional
+      label: Someone answered
+      params:
+        firstOperand: '{{ state.callbackId }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: telegram
+            name: answerCallback
+            params:
+              botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+              callbackId: '{{ state.callbackId }}'
+              text: '{{ outcome.notice }}'
+
+    - group: telegram
+      name: editMessage
+      label: Show the decision
+      params:
+        botToken: '{{ _env.TELEGRAM_BOT_TOKEN }}'
+        chatId: '{{ setup.chatId }}'
+        messageId: '{{ sent.messageId }}'
+        text: '{{ outcome.text }}'
+        parseMode: HTML
+
+    - group: variable
+      name: set
+      params:
+        name: approved
+        value: '{= outcome.approved =}'
+    - group: variable
+      name: set
+      params:
+        name: decision
+        value: '{{ state.decision }}'
+    - group: variable
+      name: set
+      params:
+        name: answeredBy
+        value: '{{ state.answeredBy }}'
+    - group: variable
+      name: set
+      params:
+        name: messageId
+        value: '{= sent.messageId =}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ outcome.summary }}'
