@@ -157,4 +157,4 @@ pipeline:
           {{ events | map: 'title' | join: ', ' }}. The meeting got Meet link {{ fetched.meetLink }}
           and moved to {{ updated.start }} in {{ updated.location }}. The all-day event ends
           {{ allDay.end }}; quick add made "{{ quick.title }}" at {{ quick.start }}.
-          Busy periods tomorrow: {{ busy.first.busy | size }}. All three test events are deleted.
+          Busy periods tomorrow: {{ busy.first.busy | size }} (free all day: {{ busy.first.available }}). All three test events are deleted.
