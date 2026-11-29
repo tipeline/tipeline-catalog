@@ -244,7 +244,7 @@ export default {
   name: 'Google Calendar',
   description: 'Lists, creates, updates and deletes Google Calendar events, and checks free/busy times.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.1.0',
   image: 'image.png',
 
   actions: {
@@ -379,14 +379,20 @@ export default {
           timeMin: toInstant(from),
           timeMax: toInstant(to, { endOfDay: true }),
           items: ids.map((id) => ({ id })),
+          ...(params?.timeZone ? { timeZone: params.timeZone } : {}),
         }),
       });
       const result = await response.json();
       return ids.map((id) => {
         const entry = result.calendars?.[id] ?? {};
+        const busy = entry.busy ?? [];
+        const failed = Boolean(entry.errors?.length);
         return {
           calendarId: id,
-          busy: entry.busy ?? [],
+          // Free only when Google could read the calendar and found nothing booked:
+          // a calendar it couldn't read also comes back with no busy times.
+          available: !failed && busy.length === 0,
+          busy,
           ...(entry.errors?.length ? { error: entry.errors.map((e) => e.reason).join(', ') } : {}),
         };
       });
@@ -430,6 +436,12 @@ export default {
       },
       { name: 'from', type: 'string', label: 'From', description: 'First day or time.', required: true },
       { name: 'to', type: 'string', label: 'To', description: 'Last day or time included. Empty = the same day.' },
+      {
+        name: 'timeZone',
+        type: 'string',
+        label: 'Time zone',
+        description: 'IANA name such as "America/Costa_Rica" for the returned busy times. Empty = UTC.',
+      },
     ],
   },
 
@@ -482,9 +494,10 @@ export default {
         "- group: googlecalendar\n  name: deleteEvent\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    eventId: '{{ event.id }}'",
     },
     freeBusy: {
-      description: 'Returns the busy times of one or more calendars between two days or times.',
+      description:
+        'Checks whether one or more calendars are free between two days or times. Returns one entry per calendar with available (true when nothing is booked and the calendar could be read), the busy times, and error when Google could not read it.',
       example:
-        "- group: googlecalendar\n  name: freeBusy\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    calendars: 'primary, ana@example.com'\n    from: '2026-11-03'\n  destination: busy",
+        "- group: googlecalendar\n  name: freeBusy\n  params:\n    accessToken: '{{ googleToken.access_token }}'\n    calendars: 'primary, ana@example.com'\n    from: '2026-11-03T15:00'\n    to: '2026-11-03T16:00'\n  destination: busy",
     },
   },
 };

@@ -1,0 +1,9 @@
+changelog:
+  - version: 1.1.0
+    date: 2026-11-28
+    notes: >-
+      First release. Lists your calendars; creates timed and all-day events (with an optional
+      Google Meet link and guests, no emails unless you ask), quick-adds events from a
+      sentence, reads, updates, lists and deletes them; and checks free/busy for one or more
+      calendars, with an available yes/no per calendar and an optional time zone for the
+      returned busy times.
