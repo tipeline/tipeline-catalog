@@ -20,11 +20,23 @@ description: >
     5. Turn on Developer Mode (User Settings → Advanced), then Copy Server ID and the test
        channel's Copy Channel ID into ~/.tipeline/.env as DISCORD_SERVER_ID and
        DISCORD_CHANNEL_ID.
+    6. Optional: set the Files input to the files to attach (default: sample.txt next
+       to this workflow).
 author: Tipeline
 tags: [test, discord]
 
 pipeline:
   variables:
+    # Input: the files the bot attaches to its message
+    - type: string
+      name: files
+      label: Files
+      description: >
+        Files to attach, separated by commas or new lines. Relative paths start at this
+        workflow's folder; absolute paths (/Users/you/Desktop/report.pdf) work too.
+      value: sample.txt
+      visibility: public
+
     - { type: object, name: posted, value: {} }
     - { type: array, name: channels, value: [] }
     - { type: object, name: sent, value: {} }
@@ -60,8 +72,8 @@ pipeline:
       params:
         botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
         channelId: '{{ _env.DISCORD_CHANNEL_ID }}'
-        content: Tipeline test message with a file
-        files: sample.txt
+        content: Tipeline test message with files
+        files: '{{ files }}'
       destination: sent
 
     - group: discord
@@ -104,5 +116,5 @@ pipeline:
         text: >
           Webhook posted and deleted message {{ posted.id }}. The server has
           {{ channels | size }} channels. The bot sent message {{ sent.id }} with
-          {{ sent.attachments | size }} file, reacted, started thread {{ thread.link }} and
+          {{ sent.attachments | size }} file(s), reacted, started thread {{ thread.link }} and
           deleted the message. Latest message: "{{ messages.first.content }}".
