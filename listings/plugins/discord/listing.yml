@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-12-06
+    notes: >-
+      First release, with a setup guide. Posts through a channel webhook (text, embeds and
+      files, under any name and avatar) and deletes those posts; as a bot, sends messages with
+      files and replies, reads a channel's messages, deletes messages, lists a server's
+      channels, adds reactions and starts threads.
