@@ -17,6 +17,7 @@
 // Release list: hub-release.json names items that exist, and a released
 // workflow or app doesn't need a plugin or workflow that isn't released.
 // Featured list: hub-featured.json names items that exist, each once.
+// Signing keys: hub-keys.json lists public keys whose ids match.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -37,6 +38,7 @@ import {
 import { listingProblems } from './hub-data.mjs';
 import { readRelease, releaseProblems, releaseKey } from './release.mjs';
 import { readFeatured, featuredProblems } from './featured.mjs';
+import { readHubKeys } from './signing.mjs';
 
 const PARAM_TYPES = ['string', 'number', 'boolean', 'date', 'html', 'variable'];
 const RETURN_TYPES = ['any', 'string', 'number', 'boolean', 'object', 'array', 'date'];
@@ -71,6 +73,15 @@ for (const dir of pluginDirs()) {
   const pkg = readJson(pkgFile);
   if (pkg.type !== 'module') error(where, 'package.json needs "type": "module"');
   if (!pkg.version) error(where, 'package.json needs a "version"');
+  // Core installs packages with `npm ci`, which needs the lockfile, and refuses a plugin
+  // with packages but no lockfile (so nobody gets versions that were never tested).
+  const packages = ['dependencies', 'optionalDependencies'].flatMap((key) => Object.keys(pkg[key] ?? {}));
+  if (packages.length && !['package-lock.json', 'npm-shrinkwrap.json'].some((f) => fs.existsSync(path.join(dir, f)))) {
+    error(where, `lists npm packages (${packages.join(', ')}) but has no package-lock.json; run npm install in the plugin folder. Tipeline won't install it without one`);
+  }
+  if (pkg.scripts && ['preinstall', 'install', 'postinstall', 'prepare'].some((s) => pkg.scripts[s])) {
+    warn(where, 'package.json has install scripts; Tipeline never runs them');
+  }
 
   let definition;
   try {
@@ -339,6 +350,16 @@ try {
   for (const problem of releaseProblems(release, items, needs)) error('hub-release.json', problem);
 } catch (err) {
   error('hub-release.json', err.message);
+}
+
+// ---------------------------------------------------------------------------
+// Signing keys (hub-keys.json)
+// ---------------------------------------------------------------------------
+
+try {
+  readHubKeys();
+} catch (err) {
+  error('hub-keys.json', err.message);
 }
 
 // ---------------------------------------------------------------------------

@@ -115,7 +115,8 @@ User-side folders. **Two homes, on purpose:** `~/.tipeline/` is Core's own folde
 
 - One plugin per folder `plugins/<id>/`; `<id>` = hub identifier = install folder.
   Group = id without dashes (`google-sheets` → `googlesheets`).
-- Each plugin: `index.mjs`, `package.json` (versions must match), `test/<id>.test.mjs`
+- Each plugin: `index.mjs`, `package.json` (versions must match; with npm packages, a
+  `package-lock.json` too: Core installs with `npm ci --ignore-scripts`), `test/<id>.test.mjs`
   (node:test + `scripts/test-helpers.mjs` `mockFetch`), `examples/<id>-demo.yml` (runs every
   action against a real account and cleans up). `image.png`: the service's official logo,
   512×512 transparent PNG (JPEG/WebP also work, SVG doesn't), declared as `image: 'image.png'`
@@ -364,7 +365,8 @@ covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
 | `npm run sync [-- <id>…]` | Copy plugins into `~/.tipeline/plugins/`. |
 | `npm run pack` | Build `dist/hub/`. |
 | `npm run publish:local` | Pack + merge into `~/Tipeline/hub`. `--dry-run` via `node scripts/publish.mjs --hub <dir> --dry-run`. |
-| `npm run publish:hub [-- <id>…]` | Pack + write the items on `hub-release.json` (new versions and page data) into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs `../tipeline-hub` checked out, and merging there is what releases), and only after the items were tested in Tipeline. |
+| `node scripts/signing-key.mjs [--show]` | Creates the release signing key (passphrase-encrypted, default `~/.tipeline-signing/hub-signing-key.json`, or `TIPELINE_SIGNING_KEY`), or prints its public key for `hub-keys.json` and Core's `apps/core/src/hub/officialHub.ts`. |
+| `npm run publish:hub [-- <id>…]` | Pack + write the items on `hub-release.json` (new versions and page data) into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs `../tipeline-hub` checked out, and merging there is what releases), and only after the items were tested in Tipeline. Signs every item it leaves on the hub, so it asks for the signing key's passphrase on a terminal: the maintainer runs it, not Claude (`--dry-run` needs no key). Core refuses unsigned items from hub.tipeline.com. |
 
 `scripts/lib.mjs` holds the shared paths and loaders; `scripts/release.mjs` reads and checks `hub-release.json`; `check.mjs` also validates each
 plugin's docs examples and every plugin step in every YAML against that action's schema.
