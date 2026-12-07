@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildHubData, listingProblems } from '../scripts/hub-data.mjs';
 import { publishToHub } from '../scripts/publish-hub.mjs';
+import { privateKeyFromSeed, publicKeyOf, keyIdOf, hasValidSignature, signItem } from '../scripts/signing.mjs';
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-data-'));
@@ -270,4 +271,49 @@ test('a dry run writes nothing', async () => {
   const report = publishToHub({ catalog: packed(), records: await buildHubData(packed(), root), dist, hubDir, root, dryRun: true });
   assert.equal(report.added.length, 3);
   assert.equal(fs.existsSync(hubDir), false);
+});
+
+test('publishing signs what this checkout built, keeps valid signatures and reports the rest', async () => {
+  const { root, dist, hubDir } = publishFixture();
+  const privateKey = privateKeyFromSeed(Buffer.alloc(32, 7));
+  const keys = { [keyIdOf(publicKeyOf(privateKey))]: publicKeyOf(privateKey) };
+  const hubFile = path.join(hubDir, 'public/hub.json');
+  const read = () => JSON.parse(fs.readFileSync(hubFile, 'utf8')).items;
+  const run = async (catalog, opts = {}) =>
+    publishToHub({ catalog, records: await buildHubData(catalog, root), dist, hubDir, root, privateKey, keys, ...opts });
+
+  const first = await run(packed());
+  assert.equal(first.signed.length, 3);
+  assert.deepEqual(first.unsigned, []);
+  assert.ok(read().every((item) => hasValidSignature(item, keys)));
+
+  // Same version, different bytes: the hub keeps its signed file.
+  const changed = packed();
+  changed.items[1].checksum = 'sha256:different';
+  const kept = await run(changed);
+  assert.deepEqual(kept.unsigned, []);
+  assert.ok(hasValidSignature(read().find((i) => i.identifier === 'flow'), keys));
+
+  // Something slipped into the hub, unsigned or with a bad signature, never gets signed.
+  const items = read();
+  items.push({ type: 'task', identifier: 'sneaky', version: '1.0.0', checksum: 'sha256:z', file: 'workflows/sneaky.yml' });
+  const flow = items.find((i) => i.identifier === 'flow');
+  flow.checksum = 'sha256:swapped';
+  fs.writeFileSync(hubFile, JSON.stringify({ items }));
+  const report = await run(packed(), { only: ['acme'] });
+  assert.deepEqual(report.unsigned.sort(), ['task flow 1.0.0', 'task sneaky 1.0.0']);
+  assert.equal(read().find((i) => i.identifier === 'sneaky').signature, undefined);
+
+  // A dry run signs nothing and needs no key, but says what it would sign.
+  const before = fs.readFileSync(hubFile, 'utf8');
+  const dry = await run(packed(), { dryRun: true, privateKey: null });
+  assert.deepEqual(dry.signed.sort(), ['app board 1.0.0', 'plugin acme 1.0.0']);
+  assert.equal(fs.readFileSync(hubFile, 'utf8'), before);
+});
+
+test('a signature from one item is not valid on another', () => {
+  const privateKey = privateKeyFromSeed(Buffer.alloc(32, 7));
+  const keys = { [keyIdOf(publicKeyOf(privateKey))]: publicKeyOf(privateKey) };
+  const a = { type: 'plugin', identifier: 'a', version: '1.0.0', checksum: 'sha256:aa' };
+  assert.equal(hasValidSignature({ ...a, identifier: 'b', signature: signItem(privateKey, a) }, keys), false);
 });

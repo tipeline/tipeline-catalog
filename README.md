@@ -238,8 +238,10 @@ fails when the list names an item that doesn't exist or names one twice.
    sync), then click **Update** on the item. For a plugin, restart Core afterwards (see
    above). Run its demo or workflow.
 4. **Merge to `main` and publish to the hub site's folder:** a new item also goes into
-   `hub-release.json`. On `main`, run `npm run publish:hub` (add `-- --dry-run` to preview).
-   Nothing is live yet: it only writes into `../tipeline-hub`.
+   `hub-release.json`. On `main`, run `npm run publish:hub` in your own terminal (add
+   `-- --dry-run` to preview). It signs every item with the release key and asks for its
+   passphrase (see [Signing key](#signing-key)). Nothing is live yet: it only writes into
+   `../tipeline-hub`.
 5. **Review and go live** (by hand, in `tipeline-hub`): check the changes, then commit them
    and merge to `main`. Cloudflare builds and deploys the site. See that repo's README.
 
@@ -272,6 +274,23 @@ While testing:
   The code can stay in the repo. Publishing only some items leaves it and lists
   it. A build fails if a collection still lists it, so remove it from `content/collections.yml`
   too. People who installed it keep it, but stop getting updates.
+
+### Signing key
+
+Everything on hub.tipeline.com is signed with one Ed25519 key, and Tipeline refuses items
+from there that aren't. Create it once with `node scripts/signing-key.mjs`: it asks for a
+passphrase (12+ characters) and writes the key, encrypted with that passphrase, to
+`~/.tipeline-signing/hub-signing-key.json` (`--out <file>` for another place). It prints the
+public key, which goes in `hub-keys.json` here and in `OFFICIAL_HUB_KEYS` in tipeline's
+`apps/core/src/hub/officialHub.ts`; `--show` prints it again.
+
+- Keep the key file off this repo, GitHub and Cloudflare. Best is an encrypted USB drive or a
+  password manager, with `TIPELINE_SIGNING_KEY=<path>` set when publishing, and a second
+  copy somewhere safe.
+- `publish:hub` only signs files this checkout builds byte for byte, and refuses a key that
+  isn't in `hub-keys.json`. It lists any item left unsigned: Tipeline won't install those.
+- **Rotating** (lost, leaked or old key): create a new key, add it to both lists, ship a
+  Tipeline release, then publish with it. Remove a leaked key from both lists right away.
 
 ## Hub listings
 
@@ -465,6 +484,7 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 | `npm run sync [-- <id> ...]` | Copies plugins into `~/.tipeline/plugins/<id>`. |
 | `npm run pack` | Builds `dist/hub/` (hub.json, plugin zips, workflows, apps, images) with sha256 checksums. |
 | `npm run publish:local` | Packs and merges into `~/Tipeline/hub`. `node scripts/publish.mjs --hub <dir> [--dry-run]` for another folder or a preview. |
+| `node scripts/signing-key.mjs [--show]` | Creates the release signing key, or prints its public key. See [Signing key](#signing-key). |
 | `npm run publish:hub [-- <id> ...]` | Packs and writes the items on `hub-release.json` (new versions and page data) into `../tipeline-hub`; a full publish, only from `main`, removes the rest. `--dry-run`, `--hub <dir>`, or `TIPELINE_HUB_DIR`. Nothing goes live until it's merged there. |
 
 ## Troubleshooting
@@ -496,6 +516,13 @@ this repo to your machine:
 - **What you install is what's here.** Plugins aren't bundled or minified. Each hub page
   shows the item's source, and the hub checks every download against the sha256 checksum
   in its catalog.
+- **Every release is signed.** `publish:hub` signs each item (type, identifier, version and
+  checksum) with an Ed25519 release key that never lives on the hub, GitHub or Cloudflare,
+  and only signs files this repo rebuilds byte for byte. Tipeline ships with the public key
+  (also in `hub-keys.json`) and refuses anything from hub.tipeline.com that isn't signed by
+  it, so someone who takes over the hub's hosting still can't ship code to your computer.
+- **Packages are pinned and never run scripts.** A plugin with npm packages must include
+  its `package-lock.json`; Tipeline installs it with `npm ci --ignore-scripts`.
 - **New plugins start turned off.** Tipeline won't run a plugin until you turn it on under
   **Plugins**, so you can read it first.
 - **Plugins don't sign in or look for secrets.** Each action takes its credential as a
