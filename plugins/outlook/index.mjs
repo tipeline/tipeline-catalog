@@ -136,10 +136,12 @@ const messagePath = (id) => `/me/messages/${encodeURIComponent(messageIdOf(id))}
 // "Ana <ana@x.com>" or "ana@x.com" → a Graph recipient.
 function recipients(value) {
   return parseList(value).map((entry) => {
-    const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(entry);
-    return match
-      ? { emailAddress: { name: match[1].trim() || undefined, address: match[2].trim() } }
-      : { emailAddress: { address: entry.trim() } };
+    const text = entry.trim();
+    const open = text.lastIndexOf('<');
+    const address = open > -1 && text.endsWith('>') ? text.slice(open + 1, -1).trim() : '';
+    if (!address || address.includes('>')) return { emailAddress: { address: text } };
+    const name = text.slice(0, open).trim().replace(/^"|"$/g, '').trim();
+    return { emailAddress: { name: name || undefined, address } };
   });
 }
 
@@ -330,7 +332,7 @@ export default {
 
       const query = new URLSearchParams({ $select: MESSAGE_FIELDS, $top: String(Math.min(max, 100)) });
       if (params?.query) {
-        query.set('$search', `"${String(params.query).replace(/"/g, '\\"')}"`);
+        query.set('$search', `"${String(params.query).replace(/[\\"]/g, '\\$&')}"`);
       } else {
         // Graph wants the $orderby property first in $filter.
         const after = params?.after ? new Date(params.after).toISOString() : '1900-01-01T00:00:00Z';

@@ -112,7 +112,7 @@ async function itemBase(value, accessToken) {
   const text = String(value ?? '').trim();
   if (!text || text === '/' || text === 'root') return '/me/drive/root';
   if (/^https?:\/\//i.test(text)) {
-    const encoded = `u!${Buffer.from(text).toString('base64').replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-')}`;
+    const encoded = `u!${Buffer.from(text).toString('base64url')}`;
     const item = await graphJson(`/shares/${encoded}/driveItem?$select=id,parentReference`, accessToken);
     return `/drives/${item.parentReference.driveId}/items/${item.id}`;
   }

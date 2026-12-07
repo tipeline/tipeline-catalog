@@ -75,6 +75,13 @@ function parseList(value) {
 
 // POSIX shell quoting: words made only of safe characters stay readable,
 // anything else goes in single quotes ('it'\''s').
+// "a/b///" → "a/b". A loop, not /\/+$/, which is slow on long runs of slashes.
+function trimTrailingSlashes(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end--;
+  return text.slice(0, end);
+}
+
 function shellQuote(word) {
   const text = String(word);
   if (/^[A-Za-z0-9_\-.,:/=@%+]+$/.test(text)) return text;
@@ -244,7 +251,7 @@ async function lockedPackages(params, task, actionName) {
   const connection = connectionOf(params, actionName);
   let text;
   if (connection) {
-    const response = await connection.execCommand(`cat ${shellQuote(`${projectDir.replace(/\/+$/, '')}/composer.lock`)}`);
+    const response = await connection.execCommand(`cat ${shellQuote(`${trimTrailingSlashes(projectDir)}/composer.lock`)}`);
     if (response.code !== 0) {
       throw new Error(`drush.${actionName}: couldn't read composer.lock in ${projectDir} - ${(response.stderr || response.stdout || '').trim()}`);
     }
@@ -405,7 +412,7 @@ export default {
   description:
     'Runs Drush on a Drupal site over SSH or locally: status, cache rebuild, updates, deploy, config, cron, modules, security updates, logs, login links, database dumps and file transfer.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

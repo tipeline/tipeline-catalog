@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.0.6
+    date: 2026-12-06
+    notes: >-
+      Site addresses with trailing slashes are trimmed with a simple loop instead of a regular expression that could be slow on very long input. No change in behaviour.
   - version: 1.0.5
     date: 2026-11-26
     notes: >-
