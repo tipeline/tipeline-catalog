@@ -194,13 +194,15 @@ test('publishing adds items, then only a version bump replaces a file', async ()
   assert.equal(fs.readFileSync(path.join(hubDir, 'public/workflows/flow.yml'), 'utf8'), 'new workflows/flow.yml');
 
   const bumped = packed();
-  bumped.items[1] = { ...bumped.items[1], version: '1.1.0', checksum: 'sha256:different', updatedAt: 'T2' };
+  bumped.updatedAt = '2026-12-01T00:00:00Z';
+  bumped.items[1] = { ...bumped.items[1], version: '1.1.0', checksum: 'sha256:different', updatedAt: 'T0' };
   const updated = await run(bumped);
   assert.deepEqual(updated.updated, ['task flow 1.0.0 → 1.1.0']);
   assert.equal(fs.readFileSync(path.join(hubDir, 'public/workflows/flow.yml'), 'utf8'), 'edited without a bump');
   const page = JSON.parse(fs.readFileSync(path.join(hubDir, 'generated/items/task-flow.json'), 'utf8'));
   assert.equal(page.version, '1.1.0');
-  assert.equal(page.updatedAt, 'T2');
+  // A bump is stamped with the publish, not the (possibly older) packed stamp.
+  assert.equal(page.updatedAt, '2026-12-01T00:00:00Z');
 });
 
 test('publishing never moves an item to an older version', async () => {
