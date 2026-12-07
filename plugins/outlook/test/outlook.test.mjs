@@ -169,3 +169,18 @@ test('trashMessage moves to deleteditems; Graph errors carry code and message', 
   fetchMock = mockFetch(() => ({ status: 403, json: { error: { code: 'ErrorAccessDenied', message: 'Access is denied.' } } }));
   await assert.rejects(actions.getProfile({ accessToken }), /Microsoft Graph API error: 403 .*ErrorAccessDenied: Access is denied\./);
 });
+
+test('searchMessages escapes backslashes as well as quotes', async () => {
+  fetchMock = mockFetch(() => ({ json: { value: [] } }));
+  await actions.searchMessages({ accessToken, query: 'C:\\temp "x"' });
+  assert.equal(fetchMock.calls[0].url.searchParams.get('$search'), '"C:\\\\temp \\"x\\""');
+});
+
+test('recipients take quoted names and a name with angle brackets', async () => {
+  fetchMock = mockFetch(() => ({ status: 202 }));
+  await actions.sendEmail({ accessToken, to: '"Ana B" <ana@x.test>, Bo <x> <bo@x.test>', subject: 'S', text: 'T' });
+  assert.deepEqual(fetchMock.calls[0].json().message.toRecipients, [
+    { emailAddress: { name: 'Ana B', address: 'ana@x.test' } },
+    { emailAddress: { name: 'Bo <x>', address: 'bo@x.test' } },
+  ]);
+});

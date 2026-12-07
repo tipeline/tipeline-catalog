@@ -87,3 +87,10 @@ test('sending needs text or HTML', async () => {
   fetchMock = mockFetch(() => ({ json: posted }));
   await assert.rejects(actions.sendChatMessage({ accessToken, to: '19:x@thread.v2' }), /teams\.sendChatMessage: "text" param is required/);
 });
+
+test('message text has no tags left, even nested ones', async () => {
+  fetchMock = mockFetch(() => ({ json: { ...posted, body: { content: '<p>Hi <scr<b></b>ipt>x</scr<b></b>ipt></p>' } } }));
+  const link = `https://teams.microsoft.com/l/channel/${encodeURIComponent(CHANNEL)}/General?groupId=${TEAM}&tenantId=t`;
+  const result = await actions.sendChannelMessage({ accessToken, channel: link, text: 'Hi' });
+  assert.equal(result.text, 'Hi x');
+});

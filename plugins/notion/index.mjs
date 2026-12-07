@@ -311,14 +311,26 @@ function simpleFilter(where, types, actionName) {
 
 const isNotionFilter = (f) => ['property', 'and', 'or', 'timestamp'].some((key) => key in f);
 
+// Removes tags until none are left: a single pass turns "<scr<b></b>ipt>" into "<script>".
+function stripTags(text) {
+  let result = text;
+  let previous;
+  do {
+    previous = result;
+    result = result.replace(/<[^<>]*>/g, '');
+  } while (result !== previous);
+  return result;
+}
+
 // "Due desc, Name" or [{ property, direction }] → Notion sorts.
 function parseSorts(value, actionName) {
   if (value === undefined || value === null || value === '') return undefined;
   if (typeof value === 'string' && !value.trim().startsWith('[')) {
     return value.split(',').map((part) => {
-      const match = /^(.+?)(?:\s+(asc|desc|ascending|descending))?$/i.exec(part.trim());
-      const direction = /^desc/i.test(match[2] ?? '') ? 'descending' : 'ascending';
-      const property = match[1].trim();
+      const text = part.trim();
+      const suffix = /\s(asc|desc|ascending|descending)$/i.exec(text);
+      const direction = /^desc/i.test(suffix?.[1] ?? '') ? 'descending' : 'ascending';
+      const property = suffix ? text.slice(0, suffix.index).trim() : text;
       return ['created_time', 'last_edited_time'].includes(property) ? { timestamp: property, direction } : { property, direction };
     });
   }
@@ -519,8 +531,7 @@ export default {
       let markdown = content.markdown ?? '';
       // Plain text: drop Markdown marks and Notion's extra tags.
       if (params?.format === 'text') {
-        markdown = markdown
-          .replace(/<[^>]+>/g, '')
+        markdown = stripTags(markdown)
           .replace(/^#{1,6}\s+/gm, '')
           .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/gm, '- ')
           .replace(/\*\*|__|~~|`/g, '')

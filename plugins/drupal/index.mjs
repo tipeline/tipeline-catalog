@@ -67,8 +67,15 @@ function parseJsonParam(value, name, actionName) {
   }
 }
 
+// "a/b///" → "a/b". A loop, not /\/+$/, which is slow on long runs of slashes.
+function trimTrailingSlashes(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end--;
+  return text.slice(0, end);
+}
+
 function siteRoot(baseUrl) {
-  return String(baseUrl).trim().replace(/\/+$/, '');
+  return trimTrailingSlashes(String(baseUrl).trim());
 }
 
 // The provider's message from a JSON:API error document, or the raw body.
@@ -171,10 +178,10 @@ async function nodeBundles(baseUrl, auth, actionName) {
 // resource is disabled), and the caller falls back to reading the page.
 async function nidFromAliasApi(baseUrl, auth, url) {
   // Aliases are stored relative to the site root, without a subfolder.
-  const rootPath = new URL(siteRoot(baseUrl)).pathname.replace(/\/+$/, '');
+  const rootPath = trimTrailingSlashes(new URL(siteRoot(baseUrl)).pathname);
   let alias = decodeURIComponent(url.pathname);
   if (rootPath && alias.startsWith(`${rootPath}/`)) alias = alias.slice(rootPath.length);
-  alias = alias.replace(/\/+$/, '') || '/';
+  alias = trimTrailingSlashes(alias) || '/';
   try {
     const response = await drupalFetch(
       baseUrl,
@@ -346,7 +353,7 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.5',
+  version: '1.0.6',
   image: 'image.png',
 
   actions: {

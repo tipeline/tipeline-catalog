@@ -131,10 +131,11 @@ function encodeWord(value) {
 function encodeAddresses(value) {
   return parseList(value)
     .map((entry) => {
-      const match = /^(.*)<([^>]+)>$/.exec(entry);
-      if (!match) return entry;
-      const name = match[1].trim().replace(/^"|"$/g, '');
-      return name ? `${ASCII.test(name) ? `"${name}"` : encodeWord(name)} <${match[2].trim()}>` : `<${match[2].trim()}>`;
+      const open = entry.lastIndexOf('<');
+      const address = open > -1 && entry.endsWith('>') ? entry.slice(open + 1, -1).trim() : '';
+      if (!address || address.includes('>')) return entry;
+      const name = entry.slice(0, open).trim().replace(/^"|"$/g, '');
+      return name ? `${ASCII.test(name) ? `"${name}"` : encodeWord(name)} <${address}>` : `<${address}>`;
     })
     .join(', ');
 }
@@ -416,7 +417,7 @@ export default {
   description:
     'Sends, replies to, searches, reads, labels and trashes Gmail messages, reads threads, manages drafts and labels, and saves attachments.',
   author: 'Tipeline',
-  version: '1.1.1',
+  version: '1.1.2',
   image: 'image.png',
 
   actions: {

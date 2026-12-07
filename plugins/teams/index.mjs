@@ -119,13 +119,25 @@ function messageBody(params, actionName) {
   return { contentType: 'html', content: escaped };
 }
 
+// HTML → plain text. Tags are removed until none are left: a single pass turns
+// "<scr<b></b>ipt>" into "<script>".
+function htmlToText(html) {
+  let text = String(html ?? '').replace(/<br\s*\/?>/gi, '\n');
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<[^<>]*>/g, '');
+  } while (text !== previous);
+  return text.trim();
+}
+
 function simplifyMessage(m) {
   return {
     id: m.id,
     replyToId: m.replyToId ?? null,
     from: m.from?.user?.displayName ?? m.from?.application?.displayName ?? null,
     subject: m.subject ?? null,
-    text: String(m.body?.content ?? '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').trim(),
+    text: htmlToText(m.body?.content),
     createdTime: m.createdDateTime,
     link: m.webUrl ?? null,
     chatId: m.chatId ?? null,

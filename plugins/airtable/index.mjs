@@ -160,9 +160,9 @@ function sortParams(value, query) {
     .map((s) => s.trim())
     .filter(Boolean)
     .forEach((part, i) => {
-      const match = /^(.+?)(?:\s+(asc|desc))?$/i.exec(part);
-      query.set(`sort[${i}][field]`, match[1].trim());
-      query.set(`sort[${i}][direction]`, (match[2] ?? 'asc').toLowerCase());
+      const suffix = /\s(asc|desc)$/i.exec(part);
+      query.set(`sort[${i}][field]`, suffix ? part.slice(0, suffix.index).trim() : part);
+      query.set(`sort[${i}][direction]`, (suffix?.[1] ?? 'asc').toLowerCase());
     });
 }
 
