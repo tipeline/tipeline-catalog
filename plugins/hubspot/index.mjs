@@ -321,7 +321,7 @@ export default {
       const properties = propertiesOf({
         ...(parseJsonParam(params?.properties, 'properties', 'createCompany') ?? {}),
         name,
-        ...(params?.domain ? { domain: String(params.domain).replace(/^https?:\/\//, '').replace(/\/.*$/, '') } : {}),
+        ...(params?.domain ? { domain: String(params.domain).replace(/^https?:\/\//, '').split('/')[0] } : {}),
       });
       return simplify(await hubspotFetch(objectsPath('companies'), token, { method: 'POST', body: JSON.stringify({ properties }) }));
     },

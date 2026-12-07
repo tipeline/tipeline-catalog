@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.1.2
+    date: 2026-12-06
+    notes: >-
+      Recipients like "Name <address>" are read without a regular expression that could be slow on very long input. No change in behaviour.
   - version: 1.1.1
     date: 2026-11-25
     notes: >-

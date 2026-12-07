@@ -135,3 +135,13 @@ test('param and API errors say what to do', async () => {
     /Airtable API error: 422 .*INVALID_FILTER_BY_FORMULA: The formula is invalid/
   );
 });
+
+test('sort reads multi-word field names', async () => {
+  fetchMock = mockFetch(() => ({ json: { records: [] } }));
+  await actions.listRecords({ token, base: BASE, table: TABLE, sort: 'Due Date desc, Full Name' });
+  const q = fetchMock.calls[0].url.searchParams;
+  assert.equal(q.get('sort[0][field]'), 'Due Date');
+  assert.equal(q.get('sort[0][direction]'), 'desc');
+  assert.equal(q.get('sort[1][field]'), 'Full Name');
+  assert.equal(q.get('sort[1][direction]'), 'asc');
+});

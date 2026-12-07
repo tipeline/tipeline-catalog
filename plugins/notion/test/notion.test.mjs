@@ -215,3 +215,23 @@ test('a database the integration cannot see says to share it', async () => {
   await assert.rejects(actions.queryDatabase({ token, database: DB_ID }), /share the database with your integration/);
   await assert.rejects(actions.queryDatabase({ token, database: 'not a link' }), /"database" must be a Notion link or ID/);
 });
+
+test('sorts read multi-word names and long directions', async () => {
+  fetchMock = mockFetch(notionApi(() => ({ json: { results: [], has_more: false } })));
+  await actions.queryDatabase({ token, database: DB_URL, sorts: 'Due Date descending, Name ascending, Done' });
+  assert.deepEqual(fetchMock.calls[2].json().sorts, [
+    { property: 'Due Date', direction: 'descending' },
+    { property: 'Name', direction: 'ascending' },
+    { property: 'Done', direction: 'ascending' },
+  ]);
+});
+
+test('getPageContent as text leaves no tags, even nested ones', async () => {
+  fetchMock = mockFetch((call) =>
+    call.url.pathname.endsWith('/markdown')
+      ? { json: { object: 'page_markdown', markdown: 'A <scr<b></b>ipt>x', truncated: false } }
+      : { json: notionPage }
+  );
+  const text = await actions.getPageContent({ token, page: DB_ID, format: 'text' });
+  assert.equal(text.content, 'A x');
+});
