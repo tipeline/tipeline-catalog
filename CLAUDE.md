@@ -20,7 +20,7 @@ Sibling folders the scripts expect next to this repo (`../<name>`):
 | Folder | What it is |
 |---|---|
 | `tipeline/` | The product monorepo (public): Core engine, CLI, Desktop (Electron + Vue), Server, docs, shared packages. Has its own CLAUDE.md. Plugin loading, hub installs and validation live there. `check` needs its `packages/schemas` built (or `TIPELINE_REPO`). |
-| `tipeline-hub/` | A **separate, private** project: the static Astro site for hub.tipeline.com, on Cloudflare. `publish:hub` writes into it; maintainer only. |
+| `tipeline-hub/` | A separate public repo (`tipeline/tipeline-hub`): the static Astro site for hub.tipeline.com, on Cloudflare. `publish:hub` writes into it; only the maintainer publishes. |
 | `tipeline-catalog/` | This repo. |
 
 User-side folders. **Two homes, on purpose:** `~/.tipeline/` is Core's own folder and
@@ -364,7 +364,7 @@ covers: `http`/`api.request`, `database`, `ssh`, `email`, `ai`.
 | `npm run sync [-- <id>…]` | Copy plugins into `~/.tipeline/plugins/`. |
 | `npm run pack` | Build `dist/hub/`. |
 | `npm run publish:local` | Pack + merge into `~/Tipeline/hub`. `--dry-run` via `node scripts/publish.mjs --hub <dir> --dry-run`. |
-| `npm run publish:hub [-- <id>…]` | Pack + write the items on `hub-release.json` (new versions and page data) into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs the private `tipeline-hub` repo), and only after the items were tested in Tipeline. |
+| `npm run publish:hub [-- <id>…]` | Pack + write the items on `hub-release.json` (new versions and page data) into `../tipeline-hub` (`scripts/hub-data.mjs` works out the page data). Nothing goes live until it's merged there. Maintainer only (needs `../tipeline-hub` checked out, and merging there is what releases), and only after the items were tested in Tipeline. |
 
 `scripts/lib.mjs` holds the shared paths and loaders; `scripts/release.mjs` reads and checks `hub-release.json`; `check.mjs` also validates each
 plugin's docs examples and every plugin step in every YAML against that action's schema.
