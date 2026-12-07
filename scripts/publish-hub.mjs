@@ -70,7 +70,11 @@ export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun
     }
 
     const record = records.find((r) => r.type === item.type && r.identifier === item.identifier);
-    const next = order === 0 ? { ...item, updatedAt: current.updatedAt ?? item.updatedAt } : item;
+    // updatedAt means "this version reached the hub". The packed stamp can be
+    // older: pack keeps it from the first local pack of that version, which may
+    // be weeks before the release (it then sorted below "New and updated").
+    const updatedAt = order === 0 ? (current.updatedAt ?? item.updatedAt) : (catalog.updatedAt ?? item.updatedAt);
+    const next = { ...item, updatedAt };
     record.updatedAt = next.updatedAt;
     if (index > -1) hubItems[index] = next;
     else hubItems.push(next);
