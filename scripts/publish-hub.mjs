@@ -16,6 +16,11 @@
 // files and page data, so it only runs from main. Publishing only some items
 // leaves the rest and lists them, and works from any branch; naming an item
 // that isn't on the release list is refused.
+//
+// Every item it leaves on the hub is signed with the release key (scripts/signing.mjs),
+// which asks for its passphrase: Core refuses unsigned items from hub.tipeline.com. Only
+// files this checkout builds byte for byte are signed, so a file someone slipped into
+// tipeline-hub never gets a signature. A dry run needs no key.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -24,6 +29,7 @@ import { ROOT, readJson } from './lib.mjs';
 import { pack } from './pack.mjs';
 import { buildHubData, listingDir } from './hub-data.mjs';
 import { readRelease, releasedCatalog } from './release.mjs';
+import { hasValidSignature, loadSigningKey, readHubKeys, signItem } from './signing.mjs';
 
 const compareVersions = (a, b) => {
   const parts = (v) => String(v).split('.').map(Number);
@@ -36,13 +42,14 @@ const itemKey = (item) => `${item.type}-${item.identifier}`;
 
 /**
  * Merges packed items into the hub folder and reports what happened. `dist` is
- * the packed folder and `records` the page data from buildHubData.
+ * the packed folder and `records` the page data from buildHubData. `privateKey` signs
+ * the items (none in a dry run); `keys` are the public keys a kept signature may be by.
  */
-export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun = false, root = ROOT }) {
+export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun = false, root = ROOT, privateKey = null, keys = {} }) {
   const hubFile = path.join(hubDir, 'public', 'hub.json');
   const hub = fs.existsSync(hubFile) ? readJson(hubFile) : { items: [] };
   const hubItems = [...(hub.items ?? [])];
-  const report = { added: [], updated: [], refreshed: [], notBumped: [], older: [], noNotes: [], removed: [] };
+  const report = { added: [], updated: [], refreshed: [], notBumped: [], older: [], noNotes: [], removed: [], signed: [], unsigned: [] };
 
   const copy = (from, to) => {
     if (dryRun) return;
@@ -109,6 +116,20 @@ export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun
       hubItems.splice(hubItems.indexOf(item), 1);
     }
   }
+  // Sign what this checkout built byte for byte (Ed25519 is deterministic, so re-signing an
+  // unchanged item gives the same signature). Anything else keeps a valid signature it
+  // already has, or is reported: Core will refuse it.
+  for (const [index, item] of hubItems.entries()) {
+    const built = catalog.items.find((i) => i.type === item.type && i.identifier === item.identifier);
+    const label = `${item.type} ${item.identifier} ${item.version}`;
+    if (built && built.version === item.version && built.checksum === item.checksum) {
+      if (privateKey) hubItems[index] = { ...item, signature: signItem(privateKey, item) };
+      report.signed.push(label);
+    } else if (!hasValidSignature(item, keys)) {
+      report.unsigned.push(label);
+    }
+  }
+
   const changed = report.added.length + report.updated.length + report.removed.length > 0;
   if (!dryRun) {
     fs.mkdirSync(path.dirname(hubFile), { recursive: true });
@@ -125,6 +146,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dryRun = argv.includes('--dry-run');
   const only = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--hub');
   const dist = path.join(ROOT, 'dist', 'hub');
+  const keys = readHubKeys();
 
   if (!only.length && !dryRun) {
     const branch = spawnSync('git', ['branch', '--show-current'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim();
@@ -138,6 +160,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     process.exit(1);
   }
   try {
+    // Ask for the passphrase first, so a wrong one stops before anything is built.
+    const { privateKey } = dryRun ? { privateKey: null } : await loadSigningKey({ keys });
     const release = readRelease();
     const packed = await pack(dist);
     const unknown = only.filter((id) => !packed.items.some((i) => i.identifier === id));
@@ -148,7 +172,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       throw new Error(`Not on the release list: ${unreleased.join(', ')}. Add them to hub-release.json (on main, after testing them) to publish them.`);
     }
     const records = await buildHubData(catalog);
-    const report = publishToHub({ catalog, records, dist, hubDir, only, dryRun });
+    const report = publishToHub({ catalog, records, dist, hubDir, only, dryRun, privateKey, keys });
     const section = (title, lines) => lines.length && console.log(`${title}\n${lines.map((l) => `  ${l}`).join('\n')}`);
     section('Added', report.added);
     section('Updated', report.updated);
@@ -157,6 +181,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     section('Older than the hub — skipped', report.older);
     section('New version without changelog notes — add them in listings/', report.noNotes);
     section('Removed — not in this repo or not in hub-release.json', report.removed);
+    section(dryRun ? 'Would be signed' : 'Signed', report.signed);
+    section('NOT SIGNED — Tipeline refuses these; bump their version and publish them again', report.unsigned);
     section('On the hub but not released here — left alone; a full publish removes them', report.onlyOnHub);
     const held = packed.items.length - catalog.items.length;
     if (held) console.log(`${held} item(s) in this repo aren't in hub-release.json and weren't published.`);
