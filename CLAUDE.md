@@ -70,19 +70,30 @@ User-side folders. **Two homes, on purpose:** `~/.tipeline/` is Core's own folde
   `.first`, not `[0]`. Strings accept any text.
 - **New plugins are registered turned off.** The user turns them on under **Plugins**.
   A plugin's on/off state is kept per group + path.
-- A group already used by another folder is skipped ("Group conflict"). Core groups can't
-  be reused.
+- **Plugins are named by key, `<namespace>/<group>`** (Core's plugin namespaces, tipeline
+  `apps/docs/internals/plugin-namespaces.md`): `tipeline/gmail` from hub.tipeline.com (this
+  catalog's `hub.json` declares `"namespace": "tipeline"`), `local/gmail` when added by hand
+  (`npm run sync`), `<hub namespace>/gmail` from any other hub. Same-group plugins from
+  different sources install side by side. Workflow files here keep plain groups (`gmail`);
+  Core pins each step to one installed plugin on install (the hub's own, else Tipeline's,
+  else the only one; a file run or install from disk prefers `local/`). Only the same key
+  in two folders is skipped ("Group conflict"). Core groups can't be reused; a group can't
+  contain `/`.
 - **Symlinked folders are skipped** (`readdirSync` `isDirectory()`), hence `npm run sync` copies.
 - **Code changes need a Core restart.** The loader imports `index.mjs` without
   cache-busting, so a re-scan or hub update keeps the old module until
   `tipeline stop && tipeline start`. This is a Core bug, not fixed yet.
 - Hub plugin install (`apps/core/src/hub/HubSyncService.ts`): verifies the item's
-  `checksum` (`sha256:<hex>`), deletes `~/.tipeline/plugins/<identifier>`, unzips there
-  (flat: `index.mjs` at the zip root), runs `npm install` (needs `package.json`), loads it,
+  `checksum` (`sha256:<hex>`) and signature, unzips into
+  `~/.tipeline/plugins/hubs/<hub id>/<identifier>` (flat: `index.mjs` at the zip root), runs
+  `npm ci --ignore-scripts` when it lists dependencies, loads it as `<hub namespace>/<group>`,
   and links it to the hub. Updates are offered only when the catalog `version` is higher.
+  Remove (Plugins page, `tipeline plugin remove <key>`) moves the folder to
+  `~/.tipeline/removed-plugins/`.
 - Hub catalog item fields (`HubCatalogItem`): `type` (`task|app|plugin`), `identifier`,
   `name`, `description`, `author`, `version`, `updatedAt`, `file`, `checksum`, `image`,
-  `group` (plugins: lets workflows that need a group find the plugin).
+  `group` (plugins: lets workflows that need a group find the plugin), and top-level
+  `namespace` in `hub.json`.
 - Hub apps reference workflows as `workflows: { alias: { hub: <workflow identifier> } }`;
   installing the app installs those workflows from the same hub.
 

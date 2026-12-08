@@ -201,7 +201,7 @@ function collectSteps(node, out = []) {
 
 /** An action's declared return type, the way Core's declaredReturnType works it out. */
 function returnTypeOf(step) {
-  const plugin = pluginGroups.get(step.group);
+  const plugin = pluginGroups.get(String(step.group).replace(/^tipeline\//, ''));
   if (plugin) return plugin.returns[step.name];
   try {
     return schemas?.getValidation(step.group, step.name, 'runtime')?.returns;
@@ -241,11 +241,18 @@ function checkSteps(where, doc) {
         error(at, `destination "${destination}" must be declared with type "${expected}" (found "${found}")`);
       }
     }
-    const plugin = pluginGroups.get(step.group);
+    // A step may name a plugin by its key: `tipeline/gmail` is this catalog's gmail. Another
+    // namespace is another hub's plugin, which this catalog can't check or publish.
+    const [namespace, plainGroup] = step.group.includes('/') ? step.group.split('/', 2) : [null, step.group];
+    if (namespace && namespace !== 'tipeline') {
+      error(at, `"${step.group}" names another hub's plugin; hub workflows here use this catalog's plugins ("${plainGroup}" or "tipeline/${plainGroup}")`);
+      continue;
+    }
+    const plugin = pluginGroups.get(plainGroup);
     if (plugin) {
       used.add(plugin.identifier);
       if (!plugin.actions.has(step.name)) {
-        error(at, `the ${step.group} plugin has no "${step.name}" action`);
+        error(at, `the ${plainGroup} plugin has no "${step.name}" action`);
         continue;
       }
       const result = plugin.schemas[step.name]?.safeParse(step.params ?? {});
