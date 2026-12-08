@@ -134,7 +134,7 @@ export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun
   if (!dryRun) {
     fs.mkdirSync(path.dirname(hubFile), { recursive: true });
     const updatedAt = changed || !hub.updatedAt ? catalog.updatedAt : hub.updatedAt;
-    fs.writeFileSync(hubFile, `${JSON.stringify({ ...hub, updatedAt, items: hubItems }, null, 2)}\n`);
+    fs.writeFileSync(hubFile, `${JSON.stringify({ ...hub, namespace: catalog.namespace, updatedAt, items: hubItems }, null, 2)}\n`);
   }
   return { ...report, onlyOnHub };
 }

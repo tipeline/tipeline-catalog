@@ -492,7 +492,7 @@ The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD
 | Problem | Cause and fix |
 |---|---|
 | The plugin isn't listed under **Plugins** | Open the page again (it rescans), or restart Core. The folder needs an `index.mjs` exporting `{ group, actions }`. |
-| "Group conflict" on the Plugins page | Another plugin already uses that group, maybe an older copy in a different folder. Remove one or rename its group. |
+| "Group conflict" on the Plugins page | Another folder from the same source has that plugin's key (e.g. two hand-added copies, both `local/gmail`). Remove one. Copies from different hubs, or a hub's and yours, live side by side under different keys. |
 | Changed code doesn't take effect | Core still has the old module loaded: `tipeline stop && tipeline start`. |
 | `Must be a valid template string` | A number/boolean/choice param uses brackets or filters. Use one dotted path, e.g. `{{ list.first.id }}`. |
 | `Global variable "…" does not exist` | Only where a step writes a global without `onError: continue`. Create the global, or add it. |

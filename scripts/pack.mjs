@@ -32,6 +32,9 @@ import {
 } from './lib.mjs';
 import { readFeatured, featuredPositions } from './featured.mjs';
 
+/** The plugin namespace the official hub declares in hub.json. */
+export const HUB_NAMESPACE = 'tipeline';
+
 export async function pack(outDir) {
   const check = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check.mjs')], { encoding: 'utf8' });
   if (check.status !== 0) {
@@ -106,8 +109,11 @@ export async function pack(outDir) {
     });
   }
 
+  // Tipeline installs this hub's plugins as `tipeline/<group>` (Core reserves the name for
+  // hub.tipeline.com; see tipeline's docs/internals/plugin-namespaces.md).
   const catalog = {
     updatedAt: now,
+    namespace: HUB_NAMESPACE,
     items: items.map((item) => Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined))),
   };
   fs.writeFileSync(path.join(outDir, 'hub.json'), `${JSON.stringify(catalog, null, 2)}\n`);
