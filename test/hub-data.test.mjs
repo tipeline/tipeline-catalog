@@ -59,6 +59,7 @@ screenshots:
 
 const packed = () => ({
   updatedAt: '2026-11-03T00:00:00Z',
+  namespace: 'tipeline',
   items: [
     { type: 'plugin', identifier: 'acme', name: 'Acme', description: 'Short.', version: '1.0.0', updatedAt: 'T1', file: 'plugins/acme.zip', checksum: 'sha256:a', group: 'acme' },
     { type: 'task', identifier: 'flow', name: 'Flow', description: 'First paragraph.', version: '1.0.0', updatedAt: 'T1', file: 'workflows/flow.yml', checksum: 'sha256:b' },
@@ -264,6 +265,12 @@ test('an item whose file path changed loses the old file', async () => {
   assert.equal(fs.existsSync(old), false);
   assert.ok(fs.existsSync(path.join(hubDir, 'public/workflows/flow.yml')));
   assert.equal(JSON.parse(fs.readFileSync(hubFile, 'utf8')).items.find((i) => i.identifier === 'flow').file, 'workflows/flow.yml');
+});
+
+test('the published hub.json declares the tipeline plugin namespace', async () => {
+  const { root, dist, hubDir } = publishFixture();
+  await publishToHub({ catalog: packed(), records: await buildHubData(packed(), root), dist, hubDir, root });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(hubDir, 'public/hub.json'), 'utf8')).namespace, 'tipeline');
 });
 
 test('a dry run writes nothing', async () => {
