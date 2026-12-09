@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.0.2
+    date: 2026-12-09
+    notes: >-
+      Declares what it can do: it connects only to packages.drupal.org, opens only the files your workflow steps name, and runs programs (needed to run Drush, and with full access). Tipeline 0.3.0 and later show this before you install it and limit its files and programs to what it declares. No change in what its actions do.
   - version: 1.0.1
     date: 2026-12-06
     notes: >-

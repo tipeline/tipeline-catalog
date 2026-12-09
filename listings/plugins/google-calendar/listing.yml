@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.1.1
+    date: 2026-12-09
+    notes: >-
+      Declares what it can do: it connects only to www.googleapis.com, uses no files on your computer, and runs no programs. Tipeline 0.3.0 and later show this before you install it and limit its files and programs to what it declares. No change in what its actions do.
   - version: 1.1.0
     date: 2026-11-28
     notes: >-

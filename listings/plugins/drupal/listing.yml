@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.0.7
+    date: 2026-12-09
+    notes: >-
+      Declares what it can do: it connects only to the addresses your workflows give it, uses no files on your computer, and runs no programs. Tipeline 0.3.0 and later show this before you install it and limit its files and programs to what it declares. No change in what its actions do.
   - version: 1.0.6
     date: 2026-12-06
     notes: >-
