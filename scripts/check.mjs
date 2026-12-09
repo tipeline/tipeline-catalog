@@ -33,12 +33,57 @@ import {
   readJson,
   loadPlugin,
   loadSchemas,
+  loadUtils,
   imageFor,
 } from './lib.mjs';
 import { listingProblems } from './hub-data.mjs';
 import { readRelease, releaseProblems, releaseKey } from './release.mjs';
 import { readFeatured, featuredProblems } from './featured.mjs';
 import { readHubKeys } from './signing.mjs';
+
+const entryOf = (dir) => ['index.mjs', 'index.js'].map((n) => path.join(dir, n)).find((f) => fs.existsSync(f));
+
+/**
+ * A plugin's manifest (package.json "tipeline": group, name, permissions): Core lists a
+ * plugin from it without running its code, and shows its permissions before install
+ * (tipeline apps/docs/internals/plugin-permissions.md). It must match the code: the group
+ * and name it exports, files declared when it imports node:fs, programs when it imports
+ * node:child_process, and every API host it has a constant for.
+ */
+function checkManifest(where, pkg, definition, code) {
+  const manifest = pkg.tipeline;
+  if (!manifest || typeof manifest !== 'object') {
+    error(where, 'package.json needs a "tipeline" block: { "group", "name", "permissions" } (Tipeline Hub requires it)');
+    return;
+  }
+  if (manifest.group !== definition.group) error(where, `package.json "tipeline.group" is "${manifest.group}", the code exports "${definition.group}"`);
+  if (manifest.name !== (definition.name ?? definition.group)) {
+    error(where, `package.json "tipeline.name" is "${manifest.name}", the code exports "${definition.name}"`);
+  }
+  if (!utils?.parsePluginPermissions) {
+    warn(where, `can't check its permissions: build ${path.join(TIPELINE_REPO, 'packages', 'utils')} (npm run build) or set TIPELINE_REPO`);
+    return;
+  }
+  let permissions;
+  try {
+    permissions = utils.parsePluginPermissions(manifest.permissions);
+  } catch (err) {
+    error(where, `package.json "tipeline.permissions": ${err.message}`);
+    return;
+  }
+  const imports = (mod) => code.includes(`'node:${mod}'`) || code.includes(`"node:${mod}"`);
+  if (imports('fs') && !permissions.files) error(where, 'imports node:fs but declares no "files" permission');
+  if (!imports('fs') && permissions.files) warn(where, `declares "files": "${permissions.files}" but doesn't import node:fs`);
+  if (imports('child_process') && !permissions.programs) error(where, 'imports node:child_process but doesn\'t declare "programs": true');
+  if (!imports('child_process') && permissions.programs) warn(where, 'declares "programs": true but doesn\'t import node:child_process');
+  if (Array.isArray(permissions.network)) {
+    for (const [, host] of code.matchAll(/const\s+[A-Z][A-Z0-9_]*\s*=\s*['`]https?:\/\/([^/'`:]+)/g)) {
+      if (!permissions.network.some((pattern) => utils.hostMatches(pattern, host.toLowerCase()))) {
+        error(where, `connects to ${host} (a URL constant in its code) but doesn't declare it in "tipeline.permissions.network"`);
+      }
+    }
+  }
+}
 
 const PARAM_TYPES = ['string', 'number', 'boolean', 'date', 'html', 'variable'];
 const RETURN_TYPES = ['any', 'string', 'number', 'boolean', 'object', 'array', 'date'];
@@ -50,6 +95,9 @@ const error = (where, message) => errors.push(`${where}: ${message}`);
 const warn = (where, message) => warnings.push(`${where}: ${message}`);
 
 const schemas = await loadSchemas();
+// Plugin permissions are read with Tipeline's own rules (packages/utils), so the catalog and
+// Core never disagree on what a declaration means.
+const utils = await loadUtils();
 if (!schemas) {
   warn('setup', `@tipeline/schemas not built at ${TIPELINE_REPO}/packages/schemas/dist — schema checks skipped (run npm run build there, or set TIPELINE_REPO)`);
 }
@@ -106,6 +154,7 @@ for (const dir of pluginDirs()) {
   if (definition.version && pkg.version && definition.version !== pkg.version) {
     error(where, `version ${definition.version} in index.mjs but ${pkg.version} in package.json`);
   }
+  checkManifest(where, pkg, definition, fs.readFileSync(entryOf(dir), 'utf8'));
   if (definition.image && !/^https?:\/\//.test(definition.image) && !fs.existsSync(path.join(dir, definition.image))) {
     error(where, `image "${definition.image}" not found in the plugin folder`);
   }

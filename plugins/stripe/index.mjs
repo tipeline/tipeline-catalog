@@ -271,7 +271,7 @@ export default {
   name: 'Stripe',
   description: 'Finds and creates Stripe customers, makes payment links and invoices, lists payments and subscriptions, and issues refunds.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

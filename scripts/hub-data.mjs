@@ -269,6 +269,8 @@ export async function buildHubData(catalog, root = ROOT) {
         description: definition.docs?.[name]?.description ?? '',
       }));
       record.source = pluginSource(dir);
+      // What it declares it needs (package.json "tipeline.permissions"): null when nothing is declared.
+      record.permissions = item.permissions ?? null;
     } else {
       const source = yamlPath(item);
       const doc = readYaml(source);

@@ -273,7 +273,7 @@ export default {
   name: 'Outlook',
   description: 'Sends, drafts, replies to, searches, reads, files, flags and trashes Outlook email, and saves attachments.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

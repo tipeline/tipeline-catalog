@@ -380,7 +380,7 @@ export default {
   description:
     'Sends Telegram messages, photos, videos, audio, GIFs, stickers, albums and locations from a bot; edits, pins and deletes them; reads what people send it, answers button presses, downloads files, and manages groups.',
   author: 'Tipeline',
-  version: '1.1.0',
+  version: '1.1.1',
   image: 'image.png',
 
   actions: {

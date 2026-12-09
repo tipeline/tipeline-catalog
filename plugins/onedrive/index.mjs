@@ -184,7 +184,7 @@ export default {
   name: 'OneDrive',
   description: 'Lists, uploads, downloads (or converts to PDF), moves, copies, renames, shares and deletes OneDrive files and folders.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

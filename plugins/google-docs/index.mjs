@@ -207,7 +207,7 @@ export default {
   description:
     'Creates Google Docs from Markdown or HTML, fills in templates, reads, exports and edits documents.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

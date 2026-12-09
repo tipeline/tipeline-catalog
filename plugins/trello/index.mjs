@@ -196,7 +196,7 @@ export default {
   name: 'Trello',
   description: 'Lists Trello boards, lists and cards, and creates, updates, moves, comments on, adds checklists to, archives and deletes cards.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

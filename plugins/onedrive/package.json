@@ -1,9 +1,22 @@
 {
   "name": "tipeline-plugin-onedrive",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "OneDrive files and folders (Microsoft Graph v1.0) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "onedrive",
+    "name": "OneDrive",
+    "permissions": {
+      "network": [
+        "graph.microsoft.com",
+        "*.1drv.com",
+        "*.sharepoint.com"
+      ],
+      "files": "workflow",
+      "programs": false
+    }
+  }
 }

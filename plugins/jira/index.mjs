@@ -376,7 +376,7 @@ export default {
   name: 'Jira',
   description: 'Searches Jira issues with JQL, and reads, creates, updates, transitions, assigns, comments on and deletes issues.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
