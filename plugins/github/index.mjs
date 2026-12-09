@@ -251,7 +251,7 @@ export default {
   name: 'GitHub',
   description: 'Creates, searches, updates and comments on GitHub issues, lists pull requests, reads and writes files, makes releases and runs Actions workflows.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
@@ -602,14 +602,14 @@ export default {
       REPO_PARAM,
       { name: 'path', type: 'string', label: 'Path', description: 'Path in the repository, e.g. docs/README.md.', required: true },
       { name: 'ref', type: 'string', label: 'Branch, tag or commit', description: 'Empty = the default branch.' },
-      { name: 'saveTo', type: 'string', label: 'Save to', description: 'A file or folder to save it in (relative to the workflow file). Empty = return the content.' },
+      { name: 'saveTo', file: 'write', type: 'string', label: 'Save to', description: 'A file or folder to save it in (relative to the workflow file). Empty = return the content.' },
     ],
     createOrUpdateFile: [
       TOKEN_PARAM,
       REPO_PARAM,
       { name: 'path', type: 'string', label: 'Path', description: 'Path in the repository, e.g. data/report.csv.', required: true },
       { name: 'content', type: 'string', component: 'textarea', label: 'Content', description: 'The new text of the file.' },
-      { name: 'fromFile', type: 'string', label: 'Or upload file', description: 'A local file to upload instead of Content (relative to the workflow file).' },
+      { name: 'fromFile', file: 'read', type: 'string', label: 'Or upload file', description: 'A local file to upload instead of Content (relative to the workflow file).' },
       { name: 'message', type: 'string', label: 'Commit message', description: 'Empty = "Create <path>" or "Update <path>".' },
       { name: 'branch', type: 'string', label: 'Branch', description: 'Empty = the default branch.' },
       { name: 'sha', type: 'string', label: 'Current sha', description: "Only to guard against overwriting someone else's change. Empty = looked up." },

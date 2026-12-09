@@ -270,7 +270,7 @@ export default {
   name: 'Slack',
   description: 'Sends, replies to and updates Slack messages, uploads and deletes files, adds reactions, lists channels, reads history and finds people.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
@@ -488,7 +488,7 @@ export default {
     ],
     uploadFile: [
       BOT_TOKEN_PARAM,
-      { name: 'path', type: 'string', label: 'File', description: 'Path of the file to upload. Relative paths start at the workflow file.', required: true },
+      { name: 'path', file: 'read', type: 'string', label: 'File', description: 'Path of the file to upload. Relative paths start at the workflow file.', required: true },
       { ...CHANNEL_PARAM, required: false, description: 'Channel to share it in (ID, name or link). Empty = upload without sharing.' },
       { name: 'threadTs', type: 'string', label: 'In thread', description: 'Link or ts of a message, to share the file as a reply to it.' },
       { name: 'comment', type: 'string', component: 'textarea', label: 'Message', description: 'Text posted with the file.' },

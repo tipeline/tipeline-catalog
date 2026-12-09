@@ -1,9 +1,20 @@
 {
   "name": "tipeline-plugin-gmail",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "private": true,
   "type": "module",
   "description": "Gmail messages, threads, drafts, labels and attachments (Gmail API v1) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "gmail",
+    "name": "Gmail",
+    "permissions": {
+      "network": [
+        "gmail.googleapis.com"
+      ],
+      "files": "workflow",
+      "programs": false
+    }
+  }
 }

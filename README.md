@@ -27,7 +27,9 @@ Tipeline. Licensed under [Apache 2.0](LICENSE).
 ```
 plugins/<id>/            one plugin per folder; <id> is its hub identifier and install folder
   index.mjs              the plugin (default export { group, actions, params, returns, docs })
-  package.json           required: hub installs run `npm install` in the plugin folder
+  package.json           required: hub installs run `npm install` in the plugin folder; its
+                         "tipeline" block (group, name, permissions) says what the plugin can
+                         do, read by Tipeline without running its code
   image.png              icon (Plugins page + hub): 512×512 PNG/JPEG/WebP, set image: 'image.png' in index.mjs
   test/*.test.mjs        unit tests with a fake fetch — not published
   examples/*.yml         demo workflows that run every action against a real account — not published

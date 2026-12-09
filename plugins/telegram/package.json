@@ -1,9 +1,20 @@
 {
   "name": "tipeline-plugin-telegram",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "Telegram bot messages, photos, documents and updates (Bot API) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "telegram",
+    "name": "Telegram",
+    "permissions": {
+      "network": [
+        "api.telegram.org"
+      ],
+      "files": "workflow",
+      "programs": false
+    }
+  }
 }

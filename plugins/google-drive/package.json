@@ -1,9 +1,20 @@
 {
   "name": "tipeline-plugin-google-drive",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Google Drive files and folders (Drive API v3) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "googledrive",
+    "name": "Google Drive",
+    "permissions": {
+      "network": [
+        "www.googleapis.com"
+      ],
+      "files": "workflow",
+      "programs": false
+    }
+  }
 }

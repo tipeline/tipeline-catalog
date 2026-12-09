@@ -268,7 +268,7 @@ export default {
   name: 'HubSpot',
   description: 'Searches, creates, updates and reads HubSpot contacts and companies, creates deals and moves them through stages, adds notes, and links records.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

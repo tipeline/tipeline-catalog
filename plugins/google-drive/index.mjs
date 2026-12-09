@@ -205,7 +205,7 @@ export default {
   name: 'Google Drive',
   description: 'Lists, uploads, downloads, moves, copies, shares and trashes Google Drive files and folders.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
@@ -477,7 +477,7 @@ export default {
     uploadFile: [
       ACCESS_TOKEN_PARAM,
       {
-        name: 'path',
+        name: 'path', file: 'read',
         type: 'string',
         label: 'Local file',
         description: 'Path of the file to upload. Relative paths start at the workflow file.',
@@ -497,7 +497,7 @@ export default {
       ACCESS_TOKEN_PARAM,
       FILE_PARAM,
       {
-        name: 'path',
+        name: 'path', file: 'write',
         type: 'string',
         label: 'Save to',
         description:

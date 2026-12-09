@@ -259,7 +259,7 @@ const COMPOSE_PARAMS = [
   { name: 'text', type: 'string', component: 'textarea', label: 'Text', description: 'Plain text body. Ignored when HTML is set.' },
   { name: 'html', type: 'html', label: 'HTML', description: 'HTML body.' },
   {
-    name: 'attachments',
+    name: 'attachments', file: 'read',
     type: 'variable',
     component: 'textarea',
     label: 'Attachments',
@@ -273,7 +273,7 @@ export default {
   name: 'Outlook',
   description: 'Sends, drafts, replies to, searches, reads, files, flags and trashes Outlook email, and saves attachments.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
@@ -487,7 +487,7 @@ export default {
     saveAttachments: [
       ACCESS_TOKEN_PARAM,
       MESSAGE_ID_PARAM,
-      { name: 'folder', type: 'string', label: 'Folder', description: 'Where to save them. Relative paths start at the workflow file. Existing files are never overwritten.', required: true },
+      { name: 'folder', file: 'write', type: 'string', label: 'Folder', description: 'Where to save them. Relative paths start at the workflow file. Existing files are never overwritten.', required: true },
       { name: 'nameContains', type: 'string', label: 'Name contains', description: 'Only attachments whose name contains this, e.g. ".pdf".' },
     ],
     moveMessage: [

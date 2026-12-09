@@ -184,7 +184,7 @@ export default {
   name: 'OneDrive',
   description: 'Lists, uploads, downloads (or converts to PDF), moves, copies, renames, shares and deletes OneDrive files and folders.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
@@ -405,7 +405,7 @@ export default {
     getFile: [ACCESS_TOKEN_PARAM, ITEM_PARAM],
     uploadFile: [
       ACCESS_TOKEN_PARAM,
-      { name: 'path', type: 'string', label: 'File', description: 'The local file to upload. Relative paths start at the workflow file.', required: true },
+      { name: 'path', file: 'read', type: 'string', label: 'File', description: 'The local file to upload. Relative paths start at the workflow file.', required: true },
       { ...FOLDER_PARAM, description: 'The OneDrive folder to put it in (path, id or link). Missing folders in a path are created. Empty = the top.' },
       { name: 'name', type: 'string', label: 'Name', description: 'Name in OneDrive. Empty = its own name.' },
       CONFLICT_PARAM,
@@ -414,7 +414,7 @@ export default {
       ACCESS_TOKEN_PARAM,
       ITEM_PARAM,
       {
-        name: 'path',
+        name: 'path', file: 'write',
         type: 'string',
         label: 'Save to',
         description: 'A file path, or a folder to save it in under its own name. Relative paths start at the workflow file. Empty = return it as a data: URI.',

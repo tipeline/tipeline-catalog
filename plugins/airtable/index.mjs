@@ -202,7 +202,7 @@ export default {
   name: 'Airtable',
   description: 'Lists, finds, creates, updates (or upserts) and deletes Airtable records, and lists bases and their tables.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

@@ -402,7 +402,7 @@ const COMPOSE_PARAMS = [
   { name: 'text', type: 'string', component: 'textarea', label: 'Text', description: 'Plain-text body. Give text, html, or both.' },
   { name: 'html', type: 'html', label: 'HTML', description: 'HTML body. With text too, mail apps pick the one they show.' },
   {
-    name: 'attachments',
+    name: 'attachments', file: 'read',
     type: 'variable',
     component: 'textarea',
     label: 'Attachments',
@@ -417,7 +417,7 @@ export default {
   description:
     'Sends, replies to, searches, reads, labels and trashes Gmail messages, reads threads, manages drafts and labels, and saves attachments.',
   author: 'Tipeline',
-  version: '1.1.2',
+  version: '1.1.3',
   image: 'image.png',
 
   actions: {
@@ -748,7 +748,7 @@ export default {
       ACCESS_TOKEN_PARAM,
       MESSAGE_ID_PARAM,
       {
-        name: 'folder',
+        name: 'folder', file: 'write',
         type: 'string',
         label: 'Folder',
         description: 'Where to save them. Created if missing; relative paths start at the workflow file. Existing files are not overwritten: "invoice (2).pdf" is used instead.',

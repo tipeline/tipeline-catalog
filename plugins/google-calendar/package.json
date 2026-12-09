@@ -1,9 +1,20 @@
 {
   "name": "tipeline-plugin-google-calendar",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "Google Calendar events and free/busy (Calendar API v3) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "googlecalendar",
+    "name": "Google Calendar",
+    "permissions": {
+      "network": [
+        "www.googleapis.com"
+      ],
+      "files": false,
+      "programs": false
+    }
+  }
 }

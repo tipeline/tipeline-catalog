@@ -244,7 +244,7 @@ export default {
   name: 'Google Calendar',
   description: 'Lists, creates, updates and deletes Google Calendar events, and checks free/busy times.',
   author: 'Tipeline',
-  version: '1.1.0',
+  version: '1.1.1',
   image: 'image.png',
 
   actions: {

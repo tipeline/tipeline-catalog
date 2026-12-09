@@ -381,7 +381,7 @@ export default {
   name: 'Notion',
   description: 'Searches Notion, queries databases, creates and updates pages with plain values, reads and writes page content as Markdown, and trashes pages.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

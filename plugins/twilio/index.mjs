@@ -209,7 +209,7 @@ export default {
   name: 'Twilio',
   description: 'Sends SMS and WhatsApp messages, lists and reads messages, and makes phone calls that speak a text, with Twilio.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

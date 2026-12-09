@@ -1,9 +1,20 @@
 {
   "name": "tipeline-plugin-google-sheets",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "Google Sheets rows and spreadsheets (Sheets API v4) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "googlesheets",
+    "name": "Google Sheets",
+    "permissions": {
+      "network": [
+        "sheets.googleapis.com"
+      ],
+      "files": false,
+      "programs": false
+    }
+  }
 }
