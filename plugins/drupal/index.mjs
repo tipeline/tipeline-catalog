@@ -353,7 +353,7 @@ export default {
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.6',
+  version: '1.0.7',
   image: 'image.png',
 
   actions: {

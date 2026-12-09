@@ -417,7 +417,7 @@ export default {
   description:
     'Sends, replies to, searches, reads, labels and trashes Gmail messages, reads threads, manages drafts and labels, and saves attachments.',
   author: 'Tipeline',
-  version: '1.1.2',
+  version: '1.1.3',
   image: 'image.png',
 
   actions: {

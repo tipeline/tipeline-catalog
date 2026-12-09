@@ -1,9 +1,20 @@
 {
   "name": "tipeline-plugin-outlook-calendar",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Outlook Calendar events and free/busy (Microsoft Graph v1.0) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "outlookcalendar",
+    "name": "Outlook Calendar",
+    "permissions": {
+      "network": [
+        "graph.microsoft.com"
+      ],
+      "files": false,
+      "programs": false
+    }
+  }
 }

@@ -68,6 +68,13 @@ export async function loadPlugin(dir) {
   return { entry, definition: mod.default ?? mod };
 }
 
+/** Tipeline's shared helpers (plugin permissions among them), or null when they aren't built. */
+export async function loadUtils() {
+  const entry = path.join(TIPELINE_REPO, 'packages', 'utils', 'dist', 'index.js');
+  if (!fs.existsSync(entry)) return null;
+  return await import(pathToFileURL(entry).href);
+}
+
 export async function loadSchemas() {
   const entry = path.join(TIPELINE_REPO, 'packages', 'schemas', 'dist', 'index.js');
   if (!fs.existsSync(entry)) return null;

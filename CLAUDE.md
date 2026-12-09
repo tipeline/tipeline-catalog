@@ -202,7 +202,14 @@ Follow these steps in order; a plugin isn't done until all of them pass.
    - No bundling, no minifying, readable code with comments on the non-obvious parts.
 4. **Write `package.json`:** `name: tipeline-plugin-<id>`, `version` equal to the export's,
    `"private": true`, `"type": "module"`, `"main": "index.mjs"`, `"dependencies": {}`.
-   Required even with no dependencies: hub installs run `npm install`.
+   Required even with no dependencies: hub installs run `npm install`. Plus the manifest
+   Core reads without running the code: `"tipeline": { "group", "name", "permissions": {
+   "network": [hosts] | "workflow" | "any", "files": false | "workflow" | "read" | "write",
+   "programs": bool } }` (tipeline `apps/docs/hub/plugins.md#permissions`). `check` requires
+   it and compares it with the code: group and name as exported, `files` if it imports
+   `node:fs`, `programs` if `node:child_process`, every API-URL constant's host in `network`.
+   Declare exactly what it uses: Desktop shows it before install, and an update that declares
+   more waits for the user's review.
 5. **Write `test/<id>.test.mjs`** with `node:test` and `mockFetch` from
    `scripts/test-helpers.mjs`. Cover at least: the URL/method/body each important action
    sends, input handling (URLs, lists, JSON strings), pagination, error messages, and any

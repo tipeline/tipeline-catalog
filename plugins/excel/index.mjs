@@ -371,7 +371,7 @@ export default {
   name: 'Excel',
   description: 'Reads, finds, appends and updates rows in Excel workbooks in OneDrive or SharePoint, and creates workbooks and sheets.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

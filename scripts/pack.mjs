@@ -35,6 +35,14 @@ import { readFeatured, featuredPositions } from './featured.mjs';
 /** The plugin namespace the official hub declares in hub.json. */
 export const HUB_NAMESPACE = 'tipeline';
 
+/** A plugin's declared permissions from its package.json, normalized like Core reads them. */
+function declaredPermissions(dir) {
+  const raw = readJson(path.join(dir, 'package.json'))?.tipeline?.permissions;
+  if (raw === undefined) return undefined;
+  const network = raw.network === 'any' || raw.network === 'workflow' ? raw.network : [...new Set((raw.network ?? []).map((h) => String(h).trim().toLowerCase()))].sort();
+  return { network, files: raw.files ?? false, programs: raw.programs ?? false };
+}
+
 export async function pack(outDir) {
   const check = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check.mjs')], { encoding: 'utf8' });
   if (check.status !== 0) {
@@ -85,6 +93,9 @@ export async function pack(outDir) {
       checksum: sha256(zipPath),
       image: copyImage(imageFor('plugin', dir), identifier, 'plugin'),
       group: definition.group,
+      // What it declares it needs, as its package.json says (check validated it). Core shows
+      // it before download and refuses a package that declares otherwise.
+      permissions: declaredPermissions(dir),
       featured: featured.get(`plugin:${identifier}`),
     });
   }

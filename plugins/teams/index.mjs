@@ -168,7 +168,7 @@ export default {
   name: 'Microsoft Teams',
   description: 'Posts and replies in Microsoft Teams channels, sends chat messages to people, and lists teams, channels and chats.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

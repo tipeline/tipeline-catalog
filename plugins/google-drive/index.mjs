@@ -205,7 +205,7 @@ export default {
   name: 'Google Drive',
   description: 'Lists, uploads, downloads, moves, copies, shares and trashes Google Drive files and folders.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

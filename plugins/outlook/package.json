@@ -1,9 +1,20 @@
 {
   "name": "tipeline-plugin-outlook",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Outlook email (Microsoft Graph v1.0) for Tipeline.",
   "main": "index.mjs",
-  "dependencies": {}
+  "dependencies": {},
+  "tipeline": {
+    "group": "outlook",
+    "name": "Outlook",
+    "permissions": {
+      "network": [
+        "graph.microsoft.com"
+      ],
+      "files": "workflow",
+      "programs": false
+    }
+  }
 }

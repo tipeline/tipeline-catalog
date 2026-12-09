@@ -274,7 +274,7 @@ export default {
   name: 'Discord',
   description: 'Posts to Discord through a webhook, or with a bot sends, reads and deletes messages, reacts, lists channels and starts threads.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

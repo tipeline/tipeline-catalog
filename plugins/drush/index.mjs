@@ -412,7 +412,7 @@ export default {
   description:
     'Runs Drush on a Drupal site over SSH or locally: status, cache rebuild, updates, deploy, config, cron, modules, security updates, logs, login links, database dumps and file transfer.',
   author: 'Tipeline',
-  version: '1.0.1',
+  version: '1.0.2',
   image: 'image.png',
 
   actions: {

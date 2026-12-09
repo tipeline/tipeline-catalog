@@ -395,7 +395,7 @@ export default {
   description:
     'Reads, finds, appends, updates, upserts and deletes rows in Google Sheets, and creates spreadsheets and adds or deletes tabs.',
   author: 'Tipeline',
-  version: '1.1.0',
+  version: '1.1.1',
   image: 'image.png',
 
   actions: {

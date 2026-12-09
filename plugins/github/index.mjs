@@ -251,7 +251,7 @@ export default {
   name: 'GitHub',
   description: 'Creates, searches, updates and comments on GitHub issues, lists pull requests, reads and writes files, makes releases and runs Actions workflows.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

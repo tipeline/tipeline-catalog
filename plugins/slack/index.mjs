@@ -270,7 +270,7 @@ export default {
   name: 'Slack',
   description: 'Sends, replies to and updates Slack messages, uploads and deletes files, adds reactions, lists channels, reads history and finds people.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {

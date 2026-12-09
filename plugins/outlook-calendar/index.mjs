@@ -263,7 +263,7 @@ export default {
   name: 'Outlook Calendar',
   description: 'Lists, creates, updates and deletes Outlook Calendar events (with Teams links), and checks free/busy times.',
   author: 'Tipeline',
-  version: '1.0.0',
+  version: '1.0.1',
   image: 'image.png',
 
   actions: {
