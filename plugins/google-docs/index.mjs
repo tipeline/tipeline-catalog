@@ -527,7 +527,7 @@ export default {
         default: 'pdf',
       },
       {
-        name: 'path',
+        name: 'path', file: 'write',
         type: 'string',
         label: 'Save to',
         description:

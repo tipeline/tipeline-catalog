@@ -76,6 +76,18 @@ function checkManifest(where, pkg, definition, code) {
   if (!imports('fs') && permissions.files) warn(where, `declares "files": "${permissions.files}" but doesn't import node:fs`);
   if (imports('child_process') && !permissions.programs) error(where, 'imports node:child_process but doesn\'t declare "programs": true');
   if (!imports('child_process') && permissions.programs) warn(where, 'declares "programs": true but doesn\'t import node:child_process');
+  // File params (file: "read" | "write"): what a plugin declaring files: "workflow" gets opened
+  // for a step, so one that declares it has to mark them (tipeline plugin-permissions.md).
+  const marks = Object.entries(definition.params ?? {}).flatMap(([action, defs]) =>
+    (Array.isArray(defs) ? defs : []).filter((d) => d?.file !== undefined).map((d) => ({ action, ...d }))
+  );
+  for (const mark of marks) {
+    if (mark.file !== 'read' && mark.file !== 'write') error(where, `${mark.action}.${mark.name}: "file" must be "read" or "write"`);
+  }
+  if (permissions.files === 'workflow' && !marks.length) {
+    error(where, 'declares "files": "workflow" but marks no param as a file (file: "read" | "write"), so it could open none');
+  }
+  if (marks.length && !permissions.files) error(where, 'marks params as files but declares no "files" permission');
   if (Array.isArray(permissions.network)) {
     for (const [, host] of code.matchAll(/const\s+[A-Z][A-Z0-9_]*\s*=\s*['`]https?:\/\/([^/'`:]+)/g)) {
       if (!permissions.network.some((pattern) => utils.hostMatches(pattern, host.toLowerCase()))) {

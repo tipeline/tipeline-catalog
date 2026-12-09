@@ -477,7 +477,7 @@ export default {
     uploadFile: [
       ACCESS_TOKEN_PARAM,
       {
-        name: 'path',
+        name: 'path', file: 'read',
         type: 'string',
         label: 'Local file',
         description: 'Path of the file to upload. Relative paths start at the workflow file.',
@@ -497,7 +497,7 @@ export default {
       ACCESS_TOKEN_PARAM,
       FILE_PARAM,
       {
-        name: 'path',
+        name: 'path', file: 'write',
         type: 'string',
         label: 'Save to',
         description:

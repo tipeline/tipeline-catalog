@@ -364,8 +364,10 @@ const BUTTONS_PARAM = {
 
 const CAPTION_PARAM = { name: 'caption', type: 'string', component: 'textarea', label: 'Caption', description: 'Up to 1024 characters.' };
 
+// A file to send: a URL, a Telegram file_id, a data: URI or a file path (marked as a file to
+// read, so Tipeline opens just that file for the step).
 function fileParam(name, label, description) {
-  return { name, type: 'string', label, description, required: true };
+  return { name, type: 'string', label, description, required: true, file: 'read' };
 }
 
 const SEND_OPTION_PARAMS = [
@@ -721,7 +723,7 @@ export default {
       BOT_TOKEN_PARAM,
       CHAT_PARAM,
       {
-        name: 'photo',
+        name: 'photo', file: 'read',
         type: 'string',
         label: 'Photo',
         description: 'An image URL, a file path (relative to the workflow file), a data: URI, or a Telegram file_id. Up to 10 MB.',
@@ -736,7 +738,7 @@ export default {
       BOT_TOKEN_PARAM,
       CHAT_PARAM,
       {
-        name: 'document',
+        name: 'document', file: 'read',
         type: 'string',
         label: 'File',
         description: 'A file URL, a file path (relative to the workflow file), a data: URI, or a Telegram file_id. Up to 50 MB.',
@@ -819,7 +821,7 @@ export default {
       BOT_TOKEN_PARAM,
       CHAT_PARAM,
       {
-        name: 'media',
+        name: 'media', file: 'read',
         type: 'variable',
         component: 'textarea',
         label: 'Files',
@@ -900,7 +902,7 @@ export default {
         required: true,
       },
       {
-        name: 'path',
+        name: 'path', file: 'write',
         type: 'string',
         label: 'Save to',
         description: 'A file or folder path (relative to the workflow file). Empty = return the file as a data: URI.',

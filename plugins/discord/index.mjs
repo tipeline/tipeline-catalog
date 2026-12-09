@@ -265,7 +265,7 @@ const CONTENT_PARAMS = [
     label: 'Embeds',
     description: 'Up to 10 embeds as JSON, e.g. [{ "title": "Build", "description": "Passed", "color": 3066993, "url": "https://..." }].',
   },
-  { name: 'files', type: 'variable', component: 'textarea', label: 'Files', description: 'File paths to attach (list, or comma/newline separated). Relative paths start at the workflow file.' },
+  { name: 'files', file: 'read', type: 'variable', component: 'textarea', label: 'Files', description: 'File paths to attach (list, or comma/newline separated). Relative paths start at the workflow file.' },
   { name: 'allowMentions', type: 'boolean', label: 'Ping mentions', description: 'Off (default): @mentions in the text show but notify no one.', default: false },
 ];
 

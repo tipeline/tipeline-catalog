@@ -368,7 +368,7 @@ const CONNECTION_PARAM = {
 const SITE_PARAMS = [
   CONNECTION_PARAM,
   {
-    name: 'projectDir',
+    name: 'projectDir', file: 'read',
     type: 'string',
     label: 'Project Folder',
     description:
@@ -844,7 +844,7 @@ export default {
       { ...CONNECTION_PARAM, required: true, description: "The connection from ssh.connect, as '{= connection =}'." },
       REMOTE_PATH_PARAM,
       {
-        name: 'localPath',
+        name: 'localPath', file: 'write',
         type: 'string',
         label: 'Save To',
         description:
@@ -855,7 +855,7 @@ export default {
     ],
     upload: [
       { ...CONNECTION_PARAM, required: true, description: "The connection from ssh.connect, as '{= connection =}'." },
-      { name: 'localPath', type: 'string', label: 'File', description: 'File on this computer; relative paths are relative to the workflow file.', required: true },
+      { name: 'localPath', file: 'read', type: 'string', label: 'File', description: 'File on this computer; relative paths are relative to the workflow file.', required: true },
       REMOTE_PATH_PARAM,
       { name: 'overwrite', type: 'boolean', label: 'Overwrite', description: 'Replace a file with the same name on the server.' },
     ],
