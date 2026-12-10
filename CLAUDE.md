@@ -210,7 +210,8 @@ Follow these steps in order; a plugin isn't done until all of them pass.
    `node:fs`, `programs` if `node:child_process`, every API-URL constant's host in `network`.
    Declare exactly what it uses: Desktop shows it before install, and an update that declares
    more waits for the user's review. Core runs each turned-on plugin in its own locked process
-   (files and programs enforced, network not): with `"files": "workflow"`, mark every param
+   (files and programs enforced; on macOS also the system sandbox, where `network` is enforced:
+   an undeclared host fails the step): with `"files": "workflow"`, mark every param
    that names a local file `file: 'read'` or `file: 'write'`, or the plugin can't open it
    (`check` requires marks when it declares `"workflow"`).
 5. **Write `test/<id>.test.mjs`** with `node:test` and `mockFetch` from
