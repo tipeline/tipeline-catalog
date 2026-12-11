@@ -1,5 +1,7 @@
 # Tipeline catalog
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tipeline/tipeline-catalog/badge)](https://scorecard.dev/viewer/?uri=github.com/tipeline/tipeline-catalog)
+
 The source of the plugins, workflows and apps published to the [Tipeline](https://github.com/tipeline/tipeline)
 hub: integrations for Google, Microsoft 365, Slack, GitHub, Notion, Stripe and more. Items
 are built and tested here, then published to the hub, where people install them from inside

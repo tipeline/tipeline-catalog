@@ -1,0 +1,13 @@
+# Dependabot version updates, for GitHub Actions only: the workflows pin every action to a
+# commit SHA, and this keeps those pins current. One grouped pull request a month, against dev.
+# (Security updates for npm packages are turned on in the repository settings and need no entry here.)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ['*']
