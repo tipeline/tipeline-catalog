@@ -395,20 +395,20 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 22 hub workflows, listed in README.md. No
+- 23 plugins (versions in each `index.mjs`) and 23 hub workflows, listed in README.md. No
   apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
-  2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.0.0, 2026-12-06, with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
+  2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
   the restore needs Core's fix for resuming approved runs with empty live variables),
   `gmail-unread-emails` (1.0.1, 2026-11-27), and `telegram-send-message` and
-  `telegram-ask-approval` (1.0.0, 2026-11-29).
+  `telegram-ask-approval` (1.0.0, 2026-11-29), and `discord-ask-approval` (1.0.0, 2026-12-12).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **Only `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`,
   `google-sheets`, `telegram` and `discord` have run against the real service** (tested by the
   maintainer, 2026-11-20, 2026-11-22, 2026-11-24, 2026-11-25, 2026-11-28 and 2026-11-29,
-  google-sheets 1.1.0; telegram 1.1.0 on 2026-11-29; discord 1.0.0 on 2026-12-06); the other 14, the other Google
+  google-sheets 1.1.0; telegram 1.1.0 on 2026-11-29; discord 1.0.0 on 2026-12-06, and 1.1.0's demo, all 23 actions with moderation, on 2026-12-12, as were the approve, decline and timeout paths of the `discord-ask-approval` workflow); the other 14, the other Google
   plugins included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
 

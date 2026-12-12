@@ -16,7 +16,7 @@ tokens and IDs.
 
 | | Webhook | Bot |
 |---|---|---|
-| Actions | Send Webhook Message, Delete Webhook Message | Send Message, Get Messages, Delete Message, List Channels, Add Reaction, Create Thread |
+| Actions | Send, Edit and Delete Webhook Message | Messages, reactions, threads, channels and members (see below) |
 | Where it posts | The one channel it was created in (and its threads) | Any channel the bot can see |
 | Name and picture | Whatever you choose, on each message | Always the bot's own name and icon |
 | Can read messages | No | Yes |
@@ -27,8 +27,9 @@ tokens and IDs.
 summary. Each message can carry its own name and picture (**Post as** and **Avatar URL**), so
 one webhook can look like "Backups" in one workflow and "Sales report" in another.
 
-**Use a bot** when a workflow needs to read the channel, react, start threads, delete other
-people's messages, or post in more than one channel. The bot always shows up under the same
+**Use a bot** when a workflow needs to read the channel, react or see who reacted, start
+threads, delete other people's messages, or post in more than one channel. The "Discord: Ask
+for approval" workflow needs a bot. The bot always shows up under the same
 name and icon, set once in the Developer Portal.
 
 Messages from both show an **APP** tag. If they look different in the channel (for example a
@@ -78,10 +79,18 @@ A new bot isn't in any server yet.
 
 1. In the Developer Portal, open **OAuth2** → **URL Generator**.
 2. Under **Scopes**, tick **bot**.
-3. Under **Bot Permissions**, tick what your workflows need. For every action: **View
-   Channels**, **Send Messages**, **Read Message History**, **Add Reactions**, **Attach
-   Files**, **Create Public Threads**, **Send Messages in Threads** and **Manage Messages**
-   (Manage Messages is only for deleting other people's messages).
+3. Under **Bot Permissions**, tick what your workflows need:
+
+   | For | Permissions |
+   |---|---|
+   | Messages, reactions, threads | **View Channels**, **Send Messages**, **Read Message History**, **Add Reactions**, **Attach Files**, **Create Public Threads**, **Send Messages in Threads** |
+   | Deleting other people's messages | **Manage Messages** |
+   | Create, Update and Delete Channel | **Manage Channels** |
+   | Kick Member | **Kick Members** |
+   | Ban and Unban Member | **Ban Members** |
+   | Timeout Member | **Moderate Members** |
+   | Add and Remove Role | **Manage Roles** |
+
 4. Copy the generated URL at the bottom, open it in your browser, pick your server and click
    **Authorize**.
 
@@ -110,6 +119,30 @@ Save the ones your workflows use in `.env` too:
 DISCORD_SERVER_ID=123456789012345678
 DISCORD_CHANNEL_ID=987654321098765432
 ```
+
+Already invited the bot and need more permissions later? You don't have to invite it again:
+in **Server Settings** → **Roles**, open the bot's role (it has the bot's name) and turn the
+permissions on there.
+
+## Members and moderation
+
+**List Members** needs one more switch: in the Developer Portal, **Bot** → **Privileged
+Gateway Intents** → **Server Members Intent**. Without it Discord answers "Missing Access".
+
+Kick, Ban, Timeout and the role actions follow Discord's role order:
+
+- The bot can only act on people whose **highest role is below the bot's**. In **Server
+  Settings** → **Roles**, drag the bot's role above the roles of the people it should
+  moderate.
+- It can only give or take roles that are **below its own**.
+- Nobody can moderate the **server owner**.
+
+When one of these is the problem, the step fails with "Missing Permissions" and says which.
+
+Members are named by user ID (right-click → **Copy User ID**) or a mention like `<@123>`.
+Roles can be given by name. Every moderation action takes a **Reason**, which shows in the
+server's **Audit Log**. Ban works on people who aren't in the server yet, which keeps them
+from joining. Delete Channel is for good: Discord has no trash for channels.
 
 ## Name and picture
 

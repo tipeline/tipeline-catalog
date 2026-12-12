@@ -1,0 +1,316 @@
+version: 1.0.0
+name: 'Discord: Ask for approval and get the answer'
+description: |
+  Asks people in a Discord channel to approve or decline something, by reacting ✅ or ❌
+  to the bot's message, and waits for the answer. Returns whether it was approved, who
+  answered and when, and a summary; if nobody answers in time, it returns "timeout". The
+  message is then edited to show the decision.
+
+  Use it before a risky step (a restore, a deploy, a payment): call it from another
+  workflow and continue only when "approved" is true. "Who can answer" limits the answer to
+  certain people; anyone else's reaction is ignored, and people given by user ID are
+  mentioned (pinged) in the message.
+
+  Needs the Discord plugin (group discord) from the hub and a bot in your server, with its
+  token in DISCORD_BOT_TOKEN (~/.tipeline/.env); the plugin's setup guide shows how. The bot
+  needs View Channels, Send Messages, Read Message History and Add Reactions in the
+  channel. The channel defaults to DISCORD_CHANNEL_ID. It checks the reactions every 10
+  seconds; if both ✅ and ❌ show up in the same check, decline wins.
+author: Tipeline
+tags: [discord, approval, approve, confirm, confirmation, decline, ask, wait, human in the loop, reaction, bot]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: channel
+      label: Channel
+      description: Channel ID or link (right-click the channel → Copy Link). Empty = DISCORD_CHANNEL_ID.
+      value: ''
+      visibility: public
+    - type: string
+      name: question
+      label: Question
+      description: 'What to approve. Discord markdown works: **bold**, *italic*, [links](https://…).'
+      value: ''
+      required: true
+      visibility: public
+    - type: number
+      name: waitMinutes
+      label: Wait (minutes)
+      description: How long to wait for an answer, 1 to 1440. Empty = 10.
+      value: 10
+      visibility: public
+    - type: string
+      name: approvers
+      label: Who can answer
+      description: User IDs or usernames, separated by commas. People given by ID are mentioned in the message. Empty = anyone in the channel.
+      value: ''
+      visibility: public
+    - type: string
+      name: approveEmoji
+      label: Approve emoji
+      description: Empty = ✅.
+      value: ''
+      visibility: public
+    - type: string
+      name: declineEmoji
+      label: Decline emoji
+      description: Empty = ❌. Type "none" for an approve-only question.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: The decision, who made it and when.
+      value: ''
+      visibility: public
+      output: true
+    - type: boolean
+      name: approved
+      label: Approved
+      description: True only when someone allowed reacted with the approve emoji in time.
+      value: false
+      visibility: public
+      output: true
+    - type: string
+      name: decision
+      label: Decision
+      description: approved, declined or timeout.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: answeredBy
+      label: Answered by
+      description: Name (and @username) of the person who answered. Empty on timeout.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: messageLink
+      label: Message link
+      description: Link to the question message.
+      value: ''
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: setup, value: {}, visibility: private }
+    - { type: object, name: sent, value: {}, visibility: private }
+    - { type: object, name: state, value: { decision: waiting }, visibility: private }
+    - { type: array, name: approvals, value: [], visibility: private }
+    - { type: array, name: declines, value: [], visibility: private }
+    - { type: object, name: outcome, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Get ready
+      params:
+        code: |
+          const channelId = String(channel || fallback || '').trim();
+          if (!channelId) throw new Error('Pass a channel, or set DISCORD_CHANNEL_ID in ~/.tipeline/.env');
+          const minutes = Math.min(Math.max(Number(waitMinutes) || 10, 1), 1440);
+          const approve = String(approveEmoji || '').trim() || '✅';
+          const declineRaw = String(declineEmoji || '').trim();
+          const decline = declineRaw.toLowerCase() === 'none' ? '' : declineRaw || '❌';
+          const allowed = String(approvers || '')
+            .split(/[\n,]/)
+            .map((s) => s.trim().replace(/^@/, '').toLowerCase())
+            .filter(Boolean);
+          // Numeric entries are user IDs: mention them so they get a notification.
+          const mentions = allowed.filter((a) => /^\d+$/.test(a)).map((id) => `<@${id}>`);
+          const ask = decline ? `React ${approve} to approve or ${decline} to decline.` : `React ${approve} to approve.`;
+          return {
+            channelId,
+            minutes,
+            approve,
+            decline,
+            allowed,
+            ping: mentions.length > 0,
+            text: `${question}\n\n${mentions.length ? `${mentions.join(' ')} ` : ''}${ask}`,
+            startedAt: Date.now(),
+            deadline: Date.now() + minutes * 60000,
+          };
+        context:
+          channel: '{{ channel }}'
+          fallback: '{{ _env.DISCORD_CHANNEL_ID }}'
+          question: '{{ question }}'
+          waitMinutes: '{{ waitMinutes }}'
+          approvers: '{{ approvers }}'
+          approveEmoji: '{{ approveEmoji }}'
+          declineEmoji: '{{ declineEmoji }}'
+      destination: setup
+
+    - group: discord
+      name: sendMessage
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        channelId: '{{ setup.channelId }}'
+        content: '{{ setup.text }}'
+        allowMentions: '{= setup.ping =}'
+      destination: sent
+
+    # The bot's own reactions are the "buttons": people click them to add theirs.
+    - group: discord
+      name: addReaction
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.id }}'
+        channelId: '{{ sent.channelId }}'
+        emoji: '{{ setup.approve }}'
+    - group: flow
+      name: ifConditional
+      label: Has a decline emoji
+      params:
+        firstOperand: '{{ setup.decline }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: discord
+            name: addReaction
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              messageId: '{{ sent.id }}'
+              channelId: '{{ sent.channelId }}'
+              emoji: '{{ setup.decline }}'
+
+    # Checks every 10 seconds: at most 8640 rounds for a day, under Core's
+    # 10000-round loop limit.
+    - group: flow
+      name: conditionalLoop
+      label: Wait for the answer
+      params:
+        firstOperand: '{{ state.decision }}'
+        compareAs: string
+        operator: eq
+        secondOperand: waiting
+        actions:
+          - group: flow
+            name: wait
+            params:
+              timeout: 10000
+
+          - group: discord
+            name: getReactions
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              messageId: '{{ sent.id }}'
+              channelId: '{{ sent.channelId }}'
+              emoji: '{{ setup.approve }}'
+            destination: approvals
+
+          - group: flow
+            name: ifConditional
+            label: Has a decline emoji
+            params:
+              firstOperand: '{{ setup.decline }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: discord
+                  name: getReactions
+                  params:
+                    botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+                    messageId: '{{ sent.id }}'
+                    channelId: '{{ sent.channelId }}'
+                    emoji: '{{ setup.decline }}'
+                  destination: declines
+
+          - group: script
+            name: runScript
+            label: Check the reactions
+            params:
+              code: |
+                const allowedTo = (user) =>
+                  !user.bot &&
+                  (!setup.allowed.length ||
+                    setup.allowed.includes(String(user.id)) ||
+                    setup.allowed.includes(String(user.username ?? '').toLowerCase()));
+                const no = (declines ?? []).find(allowedTo);
+                const yes = (approvals ?? []).find(allowedTo);
+                // Reactions don't say when they were added; if both are there, decline wins.
+                const answer = no ? { user: no, decision: 'declined' } : yes ? { user: yes, decision: 'approved' } : null;
+                if (answer) {
+                  const name = answer.user.name || answer.user.username || 'Someone';
+                  return {
+                    decision: answer.decision,
+                    answeredBy: answer.user.username && answer.user.username !== name ? `${name} (@${answer.user.username})` : name,
+                    answeredByName: name,
+                    answeredAt: new Date().toISOString(),
+                  };
+                }
+                if (Date.now() >= setup.deadline) return { decision: 'timeout', answeredBy: '' };
+                return { decision: 'waiting' };
+              context:
+                approvals: '{= approvals =}'
+                declines: '{= declines =}'
+                setup: '{= setup =}'
+            destination: state
+
+    - group: script
+      name: runScript
+      label: Write the outcome
+      params:
+        code: |
+          const seconds = Math.round((Date.now() - setup.startedAt) / 1000);
+          const took = seconds < 60 ? `${seconds} seconds` : `about ${Math.round(seconds / 60)} min`;
+          const lines = {
+            approved: `${setup.approve} Approved by **${state.answeredByName}**`,
+            declined: `${setup.decline} Declined by **${state.answeredByName}**`,
+            timeout: `⏱ No answer within ${setup.minutes} minute${setup.minutes === 1 ? '' : 's'}`,
+          };
+          const summaries = {
+            approved: `Approved by ${state.answeredBy} at ${state.answeredAt}, after ${took}.`,
+            declined: `Declined by ${state.answeredBy} at ${state.answeredAt}, after ${took}.`,
+            timeout: `Nobody answered within ${setup.minutes} min; treated as not approved.`,
+          };
+          return {
+            text: `${question}\n\n${lines[state.decision]}`,
+            summary: summaries[state.decision],
+            approved: state.decision === 'approved',
+          };
+        context:
+          question: '{{ question }}'
+          setup: '{= setup =}'
+          state: '{= state =}'
+      destination: outcome
+
+    # Replaces the "React … to approve" line with the decision.
+    - group: discord
+      name: editMessage
+      label: Show the decision
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.id }}'
+        channelId: '{{ sent.channelId }}'
+        content: '{{ outcome.text }}'
+
+    - group: variable
+      name: set
+      params:
+        name: approved
+        value: '{= outcome.approved =}'
+    - group: variable
+      name: set
+      params:
+        name: decision
+        value: '{{ state.decision }}'
+    - group: variable
+      name: set
+      params:
+        name: answeredBy
+        value: '{{ state.answeredBy }}'
+    - group: variable
+      name: set
+      params:
+        name: messageLink
+        value: '{{ sent.link }}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ outcome.summary }}'

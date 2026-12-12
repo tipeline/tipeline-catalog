@@ -1,4 +1,14 @@
 changelog:
+  - version: 1.1.0
+    date: 2026-12-12
+    notes: >-
+      Edits messages, the bot's own and a webhook's (text and embeds). Reads one message,
+      and lists who reacted with an emoji, which is what the new "Discord: Ask for approval"
+      workflow uses. Manages channels: get, create (under a category, by name), update and
+      delete. Lists members with their roles, and moderates them: kick, ban (optionally
+      deleting recent messages), unban, timeout, add and remove roles by name, with a reason
+      for the Audit Log. Message links now always include the server, so they open in
+      Discord even when the workflow passed only channel IDs.
   - version: 1.0.1
     date: 2026-12-09
     notes: >-
