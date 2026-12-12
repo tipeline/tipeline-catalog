@@ -1,5 +1,6 @@
 changelog:
   - version: 1.0.0
+    date: 2026-12-12
     notes: >-
       First release. Asks people in a Discord channel to approve or decline by reacting ✅ or
       ❌, and waits up to a day for the answer. Returns approved, declined or timeout, who
