@@ -46,7 +46,7 @@ scripts/                 check, sync, pack, publish
 | Plugin | Group | What it does |
 |---|---|---|
 | `airtable` | `airtable` | List (formula, view), get, create, update/upsert, delete records; bases and schema |
-| `discord` | `discord` | Webhook posts (embeds, files); bot messages, reactions, channels, threads |
+| `discord` | `discord` | Webhook posts (embeds, files) and edits; bot messages (send, edit, read), reactions and who reacted, threads; channels (list, get, create, update, delete); members (list, kick, ban, unban, timeout, roles) |
 | `drupal` | `drupal` | Drupal content over JSON:API, plus any authorized API call |
 | `drush` | `drush` | Drush over SSH or locally: status, cache, updates, deploy, config, cron, security, logs, login links, database dumps, file transfer |
 | `excel` | `excel` | Read, find, append and update rows in OneDrive/SharePoint workbooks; create workbooks and sheets |
@@ -71,7 +71,7 @@ scripts/                 check, sync, pack, publish
 
 Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-folder-files`,
 `docs-from-template`, `docs-document-text`, `outlook-unread-emails`, `excel-rows`,
-`slack-send-message`, `telegram-send-message`, `telegram-ask-approval`, `github-open-issues`, `notion-database-rows`,
+`slack-send-message`, `telegram-send-message`, `telegram-ask-approval`, `discord-ask-approval`, `github-open-issues`, `notion-database-rows`,
 `airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`, `drupal-login-link`,
 `drupal-health-summary`, `drupal-files-backup`, `drupal-database-backup`, `drupal-restore-backup`.
 
@@ -184,7 +184,7 @@ tipeline stop && tipeline start
 | `drush-demo.yml` | a database dump in `examples/downloads/` and re-exported config files; use a test site (see its description) |
 | `telegram-demo.yml` | nothing in your chat; it deletes its messages. With `TELEGRAM_GROUP_ID`, Telegram's "changed the group name" notices in that group |
 | `slack-demo.yml` | nothing; it deletes its messages and file |
-| `discord-demo.yml` | a "Tipeline test thread" (archives itself after an hour) |
+| `discord-demo.yml` | a "Tipeline test thread" (archives itself after an hour); with `DISCORD_TEST_MEMBER_ID`, that account out of the server (invite it again) |
 | `github-demo.yml` | a closed test issue, the test commits, one Actions run |
 | `notion-demo.yml` | two test pages in Notion's trash |
 | `airtable-demo.yml` | nothing; it deletes its records |
@@ -442,7 +442,8 @@ Hub workflows that send email use Core's `email` action with `SMTP_HOST`, `SMTP_
 (587, STARTTLS), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 
 The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD_SERVER_ID`,
-`DISCORD_CHANNEL_ID`, `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
+`DISCORD_CHANNEL_ID`, `DISCORD_TEST_MEMBER_ID` + `DISCORD_TEST_ROLE` (optional, for the
+moderation steps: a second account of your own and a role for it), `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
 `TRELLO_BOARD`, `JIRA_PROJECT`, `TWILIO_TO`, `TEAMS_TEAM`, `TEAMS_CHANNEL`, `TEAMS_CHAT_TO`, and
 `TELEGRAM_GROUP_ID` (optional: a test group where the bot is an admin).
 
