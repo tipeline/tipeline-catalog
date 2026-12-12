@@ -1,11 +1,15 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Test: Discord plugin'
 description: >
   Runs every discord action: posts a "Tipeline test" message with an embed through the
-  webhook and deletes it; then, as the bot, lists the server's channels, sends a message
-  with a file, reacts to it, starts a thread on it, reads the channel's recent messages
-  and deletes its message. Leaves the "Tipeline test thread" behind (it archives itself
-  after an hour; delete it by hand if you like).
+  webhook, edits it and deletes it; then, as the bot, lists the server's channels, sends a
+  message with a file, edits it, reacts to it, lists who reacted, reads it back, starts a
+  thread on it, reads the channel's recent messages and deletes its message. Then it
+  creates a "tipeline-test" channel, renames it, reads it back and deletes it, and lists
+  the server's members. With DISCORD_TEST_MEMBER_ID set, it also moderates that member:
+  timeout and lift it, add and remove DISCORD_TEST_ROLE, kick, ban and unban. Leaves the
+  "Tipeline test thread" behind (it archives itself after an hour; delete it by hand if you
+  like) and, with a test member, that account out of the server (invite it again).
 
   Setup:
     1. npm run sync in tipeline-catalog, then turn the Discord plugin on.
@@ -16,12 +20,21 @@ description: >
        Message Content Intent on the same page.
     4. Invite the bot: OAuth2 → URL Generator, scope "bot", permissions View Channels,
        Send Messages, Read Message History, Add Reactions, Attach Files, Create Public
-       Threads, Send Messages in Threads, Manage Messages. Open the URL and pick your server.
+       Threads, Send Messages in Threads, Manage Messages, Manage Channels. Open the URL and
+       pick your server. Bot already invited? Give its role Manage Channels in Server
+       Settings → Roles instead. Also turn on Server Members Intent on the Bot page (for
+       listMembers).
     5. Turn on Developer Mode (User Settings → Advanced), then Copy Server ID and the test
        channel's Copy Channel ID into ~/.tipeline/.env as DISCORD_SERVER_ID and
        DISCORD_CHANNEL_ID.
     6. Optional: set the Files input to the files to attach (default: sample.txt next
        to this workflow).
+    7. Optional, for kick, ban, timeout and roles: use a second account of your own, never
+       a real member. Invite it to the server, Copy User ID, and put it in ~/.tipeline/.env
+       as DISCORD_TEST_MEMBER_ID; create a test role and put its name in DISCORD_TEST_ROLE.
+       Give the bot's role Kick Members, Ban Members, Moderate Members and Manage Roles,
+       and drag it above the test member's roles and the test role. Without
+       DISCORD_TEST_MEMBER_ID these steps are skipped.
 author: Tipeline
 tags: [test, discord]
 
@@ -39,9 +52,20 @@ pipeline:
 
     - { type: object, name: posted, value: {} }
     - { type: array, name: channels, value: [] }
+    - { type: object, name: postedEdit, value: {} }
     - { type: object, name: sent, value: {} }
+    - { type: object, name: edited, value: {} }
+    - { type: array, name: voters, value: [] }
+    - { type: object, name: readBack, value: {} }
     - { type: object, name: thread, value: {} }
     - { type: array, name: messages, value: [] }
+    - { type: object, name: newChannel, value: {} }
+    - { type: object, name: renamed, value: {} }
+    - { type: object, name: channelBack, value: {} }
+    - { type: object, name: deletedChannel, value: {} }
+    - { type: array, name: members, value: [] }
+    - { type: object, name: timedOut, value: {} }
+    - { type: object, name: banned, value: {} }
 
   actions:
     - group: discord
@@ -53,6 +77,15 @@ pipeline:
         embeds:
           - { title: 'Tipeline test embed', description: 'Posted by the demo', url: 'https://tipeline.com', color: 3066993 }
       destination: posted
+
+    - group: discord
+      name: editWebhookMessage
+      params:
+        webhookUrl: '{{ _env.DISCORD_WEBHOOK_URL }}'
+        messageId: '{{ posted.id }}'
+        content: Tipeline test webhook message (edited)
+        embeds: '[]'
+      destination: postedEdit
 
     - group: discord
       name: deleteWebhookMessage
@@ -77,12 +110,37 @@ pipeline:
       destination: sent
 
     - group: discord
+      name: editMessage
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.id }}'
+        channelId: '{{ sent.channelId }}'
+        content: Tipeline test message with files (edited)
+      destination: edited
+
+    - group: discord
       name: addReaction
       params:
         botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
         messageId: '{{ sent.id }}'
         channelId: '{{ sent.channelId }}'
         emoji: '✅'
+
+    - group: discord
+      name: getReactions
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.id }}'
+        channelId: '{{ sent.channelId }}'
+        emoji: '✅'
+      destination: voters
+
+    - group: discord
+      name: getMessage
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        messageId: '{{ sent.link }}'
+      destination: readBack
 
     - group: discord
       name: createThread
@@ -110,11 +168,125 @@ pipeline:
         messageId: '{{ sent.id }}'
         channelId: '{{ sent.channelId }}'
 
+    - group: discord
+      name: createChannel
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        serverId: '{{ _env.DISCORD_SERVER_ID }}'
+        name: tipeline-test
+        topic: Tipeline test channel, deleted by the demo
+        reason: Tipeline demo
+      destination: newChannel
+
+    - group: discord
+      name: updateChannel
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        channelId: '{{ newChannel.id }}'
+        name: tipeline-test-renamed
+        slowmodeSeconds: 10
+      destination: renamed
+
+    - group: discord
+      name: getChannel
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        channelId: '{{ newChannel.link }}'
+      destination: channelBack
+
+    - group: discord
+      name: deleteChannel
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        channelId: '{{ newChannel.id }}'
+        reason: Tipeline demo cleanup
+      destination: deletedChannel
+
+    - group: discord
+      name: listMembers
+      params:
+        botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+        serverId: '{{ _env.DISCORD_SERVER_ID }}'
+      destination: members
+
+    # Moderation, only on the test member you named.
+    - group: flow
+      name: ifConditional
+      label: Test member set
+      params:
+        firstOperand: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: discord
+            name: timeoutMember
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              serverId: '{{ _env.DISCORD_SERVER_ID }}'
+              user: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+              minutes: 1
+              reason: Tipeline demo
+            destination: timedOut
+          - group: discord
+            name: timeoutMember
+            label: Lift the timeout
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              serverId: '{{ _env.DISCORD_SERVER_ID }}'
+              user: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+              minutes: 0
+          - group: discord
+            name: addRole
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              serverId: '{{ _env.DISCORD_SERVER_ID }}'
+              user: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+              role: '{{ _env.DISCORD_TEST_ROLE }}'
+          - group: discord
+            name: removeRole
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              serverId: '{{ _env.DISCORD_SERVER_ID }}'
+              user: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+              role: '{{ _env.DISCORD_TEST_ROLE }}'
+          - group: discord
+            name: kickMember
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              serverId: '{{ _env.DISCORD_SERVER_ID }}'
+              user: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+              reason: Tipeline demo
+          # Banning works on someone who already left; it keeps them from rejoining.
+          - group: discord
+            name: banMember
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              serverId: '{{ _env.DISCORD_SERVER_ID }}'
+              user: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+              reason: Tipeline demo
+            destination: banned
+          - group: discord
+            name: unbanMember
+            params:
+              botToken: '{{ _env.DISCORD_BOT_TOKEN }}'
+              serverId: '{{ _env.DISCORD_SERVER_ID }}'
+              user: '{{ _env.DISCORD_TEST_MEMBER_ID }}'
+
     - group: system
       name: message
       params:
         text: >
-          Webhook posted and deleted message {{ posted.id }}. The server has
-          {{ channels | size }} channels. The bot sent message {{ sent.id }} with
-          {{ sent.attachments | size }} file(s), reacted, started thread {{ thread.link }} and
-          deleted the message. Latest message: "{{ messages.first.content }}".
+          Webhook posted message {{ posted.id }}, edited it to "{{ postedEdit.content }}"
+          ({{ postedEdit.embeds }} embeds) and deleted it. The server has
+          {{ channels | size }} channels. The bot sent {{ sent.link }} with
+          {{ sent.attachments | size }} file(s), edited it to "{{ edited.content }}", reacted
+          ({{ voters | size }} ✅ by {{ voters.first.name }}), read it back with
+          {{ readBack.reactions | size }} reaction(s), started thread {{ thread.link }} and
+          deleted the message. Latest message: "{{ messages.first.content }}". Created
+          channel {{ newChannel.name }}, renamed it to {{ channelBack.name }} (slowmode
+          {{ channelBack.slowmodeSeconds }}s) and deleted {{ deletedChannel.name }}. The server
+          has {{ members | size }} members, first {{ members.first.name }}.
+          {% if banned.banned %}Member {{ timedOut.userId }}: timed out until
+          {{ timedOut.timedOutUntil }} and lifted, role {{ _env.DISCORD_TEST_ROLE }} added and
+          removed, kicked, banned and unbanned; invite it again.{% else %}Moderation skipped
+          (no DISCORD_TEST_MEMBER_ID).{% endif %}
