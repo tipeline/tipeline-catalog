@@ -1,8 +1,9 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Slack: Post a message to a channel'
 description: |
-  Posts a message to a Slack channel or person as your Slack app's bot, optionally as a
-  reply in a thread. Returns the message's link and timestamp, and a summary.
+  Posts a message to a Slack channel or person as your Slack app's bot. To reply in a
+  thread instead, paste the link of the message to reply to in "Reply in thread". Returns
+  the message's link and timestamp, and a summary.
 
   Needs the Slack plugin (group slack) from the hub and a bot token in SLACK_BOT_TOKEN
   (~/.tipeline/.env), from a Slack app with the chat:write and channels:read scopes. Invite
@@ -30,8 +31,10 @@ pipeline:
       visibility: public
     - type: string
       name: thread
-      label: Reply to
-      description: The link (or ts) of a message in the channel to reply to in its thread. Empty = a new message.
+      label: Reply in thread (optional)
+      description: >-
+        To reply in a thread instead of posting a new message, paste the link of the message
+        to reply to (in Slack, ⋯ → Copy link). Empty = a new message in the channel.
       value: ''
       visibility: public
 

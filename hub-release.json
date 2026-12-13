@@ -4,6 +4,6 @@
   "workflows": ["drupal-login-link", "drupal-health-summary", "drupal-database-backup", "drupal-files-backup",
     "drupal-restore-backup", "gmail-unread-emails", "telegram-send-message",
     "telegram-ask-approval", "discord-ask-approval",
-    "slack-ask-approval"],
+    "slack-ask-approval", "slack-send-message"],
   "apps": []
 }

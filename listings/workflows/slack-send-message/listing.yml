@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.1
+    date: 2026-12-12
+    notes: >-
+      First release. Posts a message to a Slack channel, or to a person when given their member
+      ID, as your Slack app's bot, and returns the message's link, its timestamp and a summary.
+      "Reply in thread" takes a message's link to reply in its thread instead. Other workflows
+      can call it to send notifications.
