@@ -158,7 +158,10 @@ User-side folders. **Two homes, on purpose:** `~/.tipeline/` is Core's own folde
   `main` is production, the only branch a full `publish:hub` runs from. Every item lives on
   both; `hub-release.json` lists what goes to hub.tipeline.com (`plugins`, `workflows`,
   `apps`), and a full publish removes everything else from the hub. Never add an item to it
-  that the user hasn't tested in Tipeline; `check` makes sure released workflows' plugins and
+  that the user hasn't tested in Tipeline, **installed from the local hub** (`publish:local`,
+  then install or update it in the app from the `local_folder` hub on `~/Tipeline/hub`), so
+  the install and update path is tested before hub.tipeline.com gets it. Test every released
+  workflow too, not only the plugin's demo. `check` makes sure released workflows' plugins and
   apps' workflows are released too.
 
 ## Creating a plugin
@@ -225,8 +228,10 @@ Follow these steps in order; a plugin isn't done until all of them pass.
 7. **Optionally write hub workflows** in `workflows/` following the findable-workflows
    rules above, and say in their description which plugin (name + group) they need.
 8. **Verify:** `npm test` and `npm run check -- --cli` pass with 0 errors and 0 warnings.
-9. **Install and publish:** `npm run publish:local`, then `npm run sync -- <id>` or install
-   from the hub. Tell the user to turn it on under Plugins (and restart Core if an older
+9. **Install and publish:** `npm run publish:local`, then install it in the app from the
+   local hub (`tipeline hub list` shows it; add it with `tipeline hub add "Local Hub"
+   local_folder ~/Tipeline/hub` if missing). `npm run sync -- <id>` is only for quick
+   iteration; the local-hub install must pass before a release. Tell the user to turn it on under Plugins (and restart Core if an older
    copy was loaded), and give them the demo command:
    `tipeline workflow run plugins/<id>/examples/<id>-demo.yml -v`.
 10. **Update the docs:** add the plugin to README.md's plugin table (and demo table), and to
