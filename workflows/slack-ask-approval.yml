@@ -1,0 +1,312 @@
+version: 1.0.0
+name: 'Slack: Ask for approval and get the answer'
+description: |
+  Asks people in a Slack channel to approve or decline something, by reacting ✅ or ❌
+  to the bot's message, and waits for the answer. Returns whether it was approved, who
+  answered and when, and a summary; if nobody answers in time, it returns "timeout". The
+  message is then edited to show the decision.
+
+  Use it before a risky step (a restore, a deploy, a payment): call it from another
+  workflow and continue only when "approved" is true. "Who can answer" limits the answer to
+  certain people; anyone else's reaction is ignored, and people given by member ID are
+  mentioned (notified) in the message.
+
+  Needs the Slack plugin (group slack) from the hub and a Slack app's bot token in
+  SLACK_BOT_TOKEN (~/.tipeline/.env); the plugin's setup guide shows how. The bot needs the
+  chat:write, channels:read, groups:read, reactions:read, reactions:write, users:read and
+  users:read.email scopes, and must be in the channel (/invite @yourbot). The channel
+  defaults to SLACK_CHANNEL. It checks the reactions every 10 seconds; if both ✅ and ❌
+  show up in the same check, decline wins.
+author: Tipeline
+tags: [slack, approval, approve, confirm, confirmation, decline, ask, wait, human in the loop, reaction, bot]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: channel
+      label: Channel
+      description: Channel name (#ops), ID or link. Empty = SLACK_CHANNEL.
+      value: ''
+      visibility: public
+    - type: string
+      name: question
+      label: Question
+      description: 'What to approve. Slack formatting works: *bold*, _italic_, <https://example.com|links>.'
+      value: ''
+      required: true
+      visibility: public
+    - type: number
+      name: waitMinutes
+      label: Wait (minutes)
+      description: How long to wait for an answer, 1 to 1440. Empty = 10.
+      value: 10
+      visibility: public
+    - type: string
+      name: approvers
+      label: Who can answer
+      description: Member IDs (U0123…), usernames or emails, separated by commas. People given by member ID are mentioned in the message. Empty = anyone in the channel.
+      value: ''
+      visibility: public
+    - type: string
+      name: approveEmoji
+      label: Approve emoji
+      description: A Slack emoji name (white_check_mark, +1) or ✅. Empty = ✅.
+      value: ''
+      visibility: public
+    - type: string
+      name: declineEmoji
+      label: Decline emoji
+      description: A Slack emoji name (x, -1) or ❌. Empty = ❌. Type "none" for an approve-only question.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: The decision, who made it and when.
+      value: ''
+      visibility: public
+      output: true
+    - type: boolean
+      name: approved
+      label: Approved
+      description: True only when someone allowed reacted with the approve emoji in time.
+      value: false
+      visibility: public
+      output: true
+    - type: string
+      name: decision
+      label: Decision
+      description: approved, declined or timeout.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: answeredBy
+      label: Answered by
+      description: Name (and @username) of the person who answered. Empty on timeout.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: messageLink
+      label: Message link
+      description: Link to the question message.
+      value: ''
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: setup, value: {}, visibility: private }
+    - { type: object, name: sent, value: {}, visibility: private }
+    - { type: object, name: state, value: { decision: waiting }, visibility: private }
+    - { type: array, name: approvals, value: [], visibility: private }
+    - { type: array, name: declines, value: [], visibility: private }
+    - { type: object, name: outcome, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Get ready
+      params:
+        code: |
+          const target = String(channel || fallback || '').trim();
+          if (!target) throw new Error('Pass a channel, or set SLACK_CHANNEL in ~/.tipeline/.env');
+          const minutes = Math.min(Math.max(Number(waitMinutes) || 10, 1), 1440);
+          // Slack names for the emoji people are likely to type.
+          const names = { '✅': 'white_check_mark', '❌': 'x', '👍': '+1', '👎': '-1' };
+          const nameOf = (e) => names[e.replace(/️/g, '')] ?? e.replace(/^:|:$/g, '');
+          const approve = nameOf(String(approveEmoji || '').trim() || '✅');
+          const declineRaw = String(declineEmoji || '').trim();
+          const decline = declineRaw.toLowerCase() === 'none' ? '' : nameOf(declineRaw || '❌');
+          const allowed = String(approvers || '')
+            .split(/[\n,]/)
+            .map((s) => s.trim().replace(/^<@([A-Z0-9]+)(\|[^>]*)?>$/, '$1').replace(/^@/, '').toLowerCase())
+            .filter(Boolean);
+          // Member IDs (U0123…) are mentioned so they get a notification.
+          const mentions = allowed.filter((a) => /^[uw][a-z0-9]{6,}$/.test(a)).map((id) => `<@${id.toUpperCase()}>`);
+          const ask = decline ? `React :${approve}: to approve or :${decline}: to decline.` : `React :${approve}: to approve.`;
+          return {
+            channel: target,
+            minutes,
+            approve,
+            decline,
+            allowed,
+            text: `${question}\n\n${mentions.length ? `${mentions.join(' ')} ` : ''}${ask}`,
+            startedAt: Date.now(),
+            deadline: Date.now() + minutes * 60000,
+          };
+        context:
+          channel: '{{ channel }}'
+          fallback: '{{ _env.SLACK_CHANNEL }}'
+          question: '{{ question }}'
+          waitMinutes: '{{ waitMinutes }}'
+          approvers: '{{ approvers }}'
+          approveEmoji: '{{ approveEmoji }}'
+          declineEmoji: '{{ declineEmoji }}'
+      destination: setup
+
+    - group: slack
+      name: sendMessage
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ setup.channel }}'
+        text: '{{ setup.text }}'
+      destination: sent
+
+    # The bot's own reactions are the "buttons": people click them to add theirs.
+    - group: slack
+      name: addReaction
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+        emoji: '{{ setup.approve }}'
+    - group: flow
+      name: ifConditional
+      label: Has a decline emoji
+      params:
+        firstOperand: '{{ setup.decline }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: slack
+            name: addReaction
+            params:
+              botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+              ts: '{{ sent.link }}'
+              emoji: '{{ setup.decline }}'
+
+    # Checks every 10 seconds: at most 8640 rounds for a day, under Core's
+    # 10000-round loop limit.
+    - group: flow
+      name: conditionalLoop
+      label: Wait for the answer
+      params:
+        firstOperand: '{{ state.decision }}'
+        compareAs: string
+        operator: eq
+        secondOperand: waiting
+        actions:
+          - group: flow
+            name: wait
+            params:
+              timeout: 10000
+
+          - group: slack
+            name: getReactions
+            params:
+              botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+              ts: '{{ sent.link }}'
+              emoji: '{{ setup.approve }}'
+            destination: approvals
+
+          - group: flow
+            name: ifConditional
+            label: Has a decline emoji
+            params:
+              firstOperand: '{{ setup.decline }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: slack
+                  name: getReactions
+                  params:
+                    botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+                    ts: '{{ sent.link }}'
+                    emoji: '{{ setup.decline }}'
+                  destination: declines
+
+          - group: script
+            name: runScript
+            label: Check the reactions
+            params:
+              code: |
+                const allowedTo = (user) =>
+                  !user.isBot &&
+                  (!setup.allowed.length ||
+                    [user.id, user.name, user.email].some((v) => v && setup.allowed.includes(String(v).toLowerCase())));
+                const no = (declines ?? []).find(allowedTo);
+                const yes = (approvals ?? []).find(allowedTo);
+                // Reactions don't say when they were added; if both are there, decline wins.
+                const answer = no ? { user: no, decision: 'declined' } : yes ? { user: yes, decision: 'approved' } : null;
+                if (answer) {
+                  const name = answer.user.realName || answer.user.displayName || answer.user.name || 'Someone';
+                  return {
+                    decision: answer.decision,
+                    answeredBy: answer.user.name && answer.user.name !== name ? `${name} (@${answer.user.name})` : name,
+                    answeredById: answer.user.id,
+                    answeredAt: new Date().toISOString(),
+                  };
+                }
+                if (Date.now() >= setup.deadline) return { decision: 'timeout', answeredBy: '' };
+                return { decision: 'waiting' };
+              context:
+                approvals: '{= approvals =}'
+                declines: '{= declines =}'
+                setup: '{= setup =}'
+            destination: state
+
+    - group: script
+      name: runScript
+      label: Write the outcome
+      params:
+        code: |
+          const seconds = Math.round((Date.now() - setup.startedAt) / 1000);
+          const took = seconds < 60 ? `${seconds} seconds` : `about ${Math.round(seconds / 60)} min`;
+          const lines = {
+            approved: `:${setup.approve}: Approved by <@${state.answeredById}>`,
+            declined: `:${setup.decline}: Declined by <@${state.answeredById}>`,
+            timeout: `:stopwatch: No answer within ${setup.minutes} minute${setup.minutes === 1 ? '' : 's'}`,
+          };
+          const summaries = {
+            approved: `Approved by ${state.answeredBy} at ${state.answeredAt}, after ${took}.`,
+            declined: `Declined by ${state.answeredBy} at ${state.answeredAt}, after ${took}.`,
+            timeout: `Nobody answered within ${setup.minutes} min; treated as not approved.`,
+          };
+          return {
+            text: `${question}\n\n${lines[state.decision]}`,
+            summary: summaries[state.decision],
+            approved: state.decision === 'approved',
+          };
+        context:
+          question: '{{ question }}'
+          setup: '{= setup =}'
+          state: '{= state =}'
+      destination: outcome
+
+    # Replaces the "React … to approve" line with the decision.
+    - group: slack
+      name: updateMessage
+      label: Show the decision
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+        text: '{{ outcome.text }}'
+
+    - group: variable
+      name: set
+      params:
+        name: approved
+        value: '{= outcome.approved =}'
+    - group: variable
+      name: set
+      params:
+        name: decision
+        value: '{{ state.decision }}'
+    - group: variable
+      name: set
+      params:
+        name: answeredBy
+        value: '{{ state.answeredBy }}'
+    - group: variable
+      name: set
+      params:
+        name: messageLink
+        value: '{{ sent.link }}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ outcome.summary }}'

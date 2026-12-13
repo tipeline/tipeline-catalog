@@ -1,57 +1,147 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Test: Slack plugin'
 description: >
-  Runs every slack action in one channel: lists channels, looks you up by email, posts a
-  "Tipeline test" message with a block, reacts to it, replies in its thread, edits it,
-  uploads a file into the thread, reads the channel's recent history, then deletes the
-  file and the messages it posted. Leaves nothing behind.
+  Runs all 27 slack actions. In your test channel: looks the channel and its members up,
+  posts a "Tipeline test" message with a block under the name "Tipeline test", reacts to it,
+  reads and removes the reaction, replies in its thread and reads the thread, sends you a
+  message only you can see, schedules a message for an hour from now and cancels it, edits
+  the message, uploads a file into the thread, and reads the channel's history, then deletes
+  the file and the messages it posted. It also lists the workspace's people, creates a
+  private channel "tipeline-test-…", renames it and sets its topic, adds you to it and
+  removes you again, and archives it.
+
+  Leaves behind only that archived channel (Slack doesn't let bots delete channels) and the
+  "only visible to you" message, which goes away when you reload Slack.
 
   Setup:
     1. npm run sync in tipeline-catalog, then turn the Slack plugin on.
-    2. Create an app at https://api.slack.com/apps (From scratch). Under OAuth &
-       Permissions, add the Bot Token Scopes chat:write, channels:read, groups:read,
-       channels:history, groups:history, files:write, reactions:write, users:read,
-       users:read.email. Install it to the workspace.
+    2. Create an app at https://api.slack.com/apps (the plugin's setup guide has a
+       manifest that adds every scope at once). Under OAuth & Permissions, add the Bot
+       Token Scopes chat:write, chat:write.customize, channels:read, groups:read,
+       channels:history, groups:history, channels:manage, groups:write, channels:join,
+       files:write, reactions:read, reactions:write, users:read, users:read.email.
+       Install it to the workspace. Leave Token Rotation off.
     3. In ~/.tipeline/.env set SLACK_BOT_TOKEN=xoxb-…, SLACK_CHANNEL=<a test channel's
-       name or ID> and SLACK_EMAIL=<your Slack email>.
-    4. In Slack, invite the bot to that channel: /invite @yourbot
+       name without the # (in .env an unquoted # starts a comment), or its ID> and
+       SLACK_EMAIL=<your Slack email>.
+    4. In Slack, invite the bot to that channel: /invite @yourbot (for a public channel,
+       the demo's joinChannel step does it too).
+    5. Optional: set the File input to the file to upload (default: sample.txt next to
+       this workflow; use an absolute path in a copy kept in the Tipeline app).
 author: Tipeline
 tags: [test, slack]
 
 pipeline:
   variables:
+    # Input: the file the bot uploads
+    - type: string
+      name: file
+      label: File
+      description: >
+        The file to upload. Relative paths start at this workflow's folder; in a copy kept in
+        the Tipeline app, use an absolute path (/Users/you/Desktop/report.pdf).
+      value: sample.txt
+      visibility: public
+
+    - { type: object, name: run, value: {} }
     - { type: array, name: channels, value: [] }
     - { type: object, name: me, value: {} }
+    - { type: object, name: meAgain, value: {} }
+    - { type: array, name: people, value: [] }
+    - { type: object, name: joined, value: {} }
+    - { type: object, name: info, value: {} }
+    - { type: array, name: members, value: [] }
     - { type: object, name: sent, value: {} }
+    - { type: array, name: reactors, value: [] }
+    - { type: object, name: unreacted, value: {} }
     - { type: object, name: reply, value: {} }
+    - { type: array, name: replies, value: [] }
+    - { type: object, name: whisper, value: {} }
+    - { type: object, name: scheduled, value: {} }
+    - { type: array, name: queue, value: [] }
     - { type: object, name: updated, value: {} }
-    - { type: object, name: file, value: {} }
+    - { type: object, name: uploaded, value: {} }
     - { type: array, name: history, value: [] }
+    - { type: object, name: testChannel, value: {} }
+    - { type: object, name: renamed, value: {} }
+    - { type: object, name: invited, value: {} }
+    - { type: object, name: removed, value: {} }
 
   actions:
+    - group: script
+      name: runScript
+      label: Name this test run
+      params:
+        code: |
+          const now = new Date();
+          return {
+            channelName: `tipeline-test-${now.toISOString().slice(0, 16).replace(/[-:T]/g, '')}`,
+            postAt: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
+          };
+      destination: run
+
+    # People
     - group: slack
       name: listChannels
       params:
         botToken: '{{ _env.SLACK_BOT_TOKEN }}'
         maxResults: 50
       destination: channels
-
     - group: slack
       name: findUserByEmail
       params:
         botToken: '{{ _env.SLACK_BOT_TOKEN }}'
         email: '{{ _env.SLACK_EMAIL }}'
+        failIfMissing: true
       destination: me
+    - group: slack
+      name: getUser
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        user: '<@{{ me.id }}>'
+      destination: meAgain
+    - group: slack
+      name: listUsers
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        maxResults: 20
+      destination: people
 
+    # The test channel. Joining fails for a private channel; the bot is
+    # already in it from the /invite, so the run goes on.
+    - group: slack
+      name: joinChannel
+      onError: continue
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ _env.SLACK_CHANNEL }}'
+      destination: joined
+    - group: slack
+      name: getChannel
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ _env.SLACK_CHANNEL }}'
+      destination: info
+    - group: slack
+      name: getChannelMembers
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ info.id }}'
+        maxResults: 20
+      destination: members
+
+    # Messages, reactions and threads
     - group: slack
       name: sendMessage
       params:
         botToken: '{{ _env.SLACK_BOT_TOKEN }}'
-        channel: '{{ _env.SLACK_CHANNEL }}'
+        channel: '{{ info.id }}'
         text: Tipeline test message
         blocks:
           - type: section
             text: { type: mrkdwn, text: '*Tipeline test* for <@{{ me.id }}>' }
+        postAs: Tipeline test
+        icon: ':test_tube:'
       destination: sent
 
     - group: slack
@@ -60,6 +150,20 @@ pipeline:
         botToken: '{{ _env.SLACK_BOT_TOKEN }}'
         ts: '{{ sent.link }}'
         emoji: ':eyes:'
+    - group: slack
+      name: getReactions
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+        emoji: 👀
+      destination: reactors
+    - group: slack
+      name: removeReaction
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+        emoji: eyes
+      destination: unreacted
 
     - group: slack
       name: replyInThread
@@ -69,6 +173,44 @@ pipeline:
         channel: '{{ sent.channel }}'
         text: Tipeline test reply
       destination: reply
+    - group: slack
+      name: getThreadReplies
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        ts: '{{ sent.link }}'
+        includeParent: true
+      destination: replies
+
+    - group: slack
+      name: sendEphemeral
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ sent.channel }}'
+        user: '{{ _env.SLACK_EMAIL }}'
+        text: Tipeline test — only you can see this
+        threadTs: '{{ sent.link }}'
+      destination: whisper
+
+    - group: slack
+      name: scheduleMessage
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ sent.channel }}'
+        postAt: '{{ run.postAt }}'
+        text: Tipeline test scheduled message (cancelled before it posts)
+      destination: scheduled
+    - group: slack
+      name: listScheduledMessages
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ sent.channel }}'
+      destination: queue
+    - group: slack
+      name: deleteScheduledMessage
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        scheduledMessageId: '{{ scheduled.id }}'
+        channel: '{{ scheduled.channel }}'
 
     - group: slack
       name: updateMessage
@@ -82,12 +224,12 @@ pipeline:
       name: uploadFile
       params:
         botToken: '{{ _env.SLACK_BOT_TOKEN }}'
-        path: sample.txt
+        path: '{{ file }}'
         channel: '{{ sent.channel }}'
         threadTs: '{{ sent.ts }}'
         title: Tipeline test file
         comment: Tipeline test upload
-      destination: file
+      destination: uploaded
 
     - group: slack
       name: getChannelHistory
@@ -101,7 +243,7 @@ pipeline:
       name: deleteFile
       params:
         botToken: '{{ _env.SLACK_BOT_TOKEN }}'
-        fileId: '{{ file.id }}'
+        fileId: '{{ uploaded.id }}'
     - group: slack
       name: deleteMessage
       params:
@@ -113,11 +255,54 @@ pipeline:
         botToken: '{{ _env.SLACK_BOT_TOKEN }}'
         ts: '{{ sent.link }}'
 
+    # A channel of its own
+    - group: slack
+      name: createChannel
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        name: '{{ run.channelName }}'
+        isPrivate: true
+        purpose: Created by the Tipeline Slack demo; archived when it ends.
+      destination: testChannel
+    - group: slack
+      name: updateChannel
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ testChannel.id }}'
+        name: '{{ run.channelName }}-renamed'
+        topic: Tipeline test topic
+      destination: renamed
+    - group: slack
+      name: inviteToChannel
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ testChannel.id }}'
+        users: '{{ _env.SLACK_EMAIL }}'
+      destination: invited
+    - group: slack
+      name: removeFromChannel
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ testChannel.id }}'
+        user: '{{ me.id }}'
+      destination: removed
+    - group: slack
+      name: archiveChannel
+      params:
+        botToken: '{{ _env.SLACK_BOT_TOKEN }}'
+        channel: '{{ testChannel.id }}'
+
     - group: system
       name: message
       params:
         text: >
-          The bot sees {{ channels | size }} channels. You are {{ me.realName }} ({{ me.id }}).
-          Posted, reacted to, replied to, edited and deleted message {{ sent.ts }}; uploaded
-          and deleted {{ file.name }}. Latest message in the channel:
-          "{{ history.first.text }}".
+          The bot sees {{ channels | size }} channels and {{ people | size }} people (first 20).
+          You are {{ me.realName }} ({{ meAgain.id }}, {{ meAgain.timezone }}).
+          #{{ info.name }} has {{ info.memberCount }} members ({{ members | size }} listed).
+          Message {{ sent.ts }}: {{ reactors | size }} reacted with 👀 (removed: {{ unreacted.removed }}),
+          the thread had {{ replies | size }} messages counting the first, the scheduled message
+          {{ scheduled.id }} for {{ scheduled.postAt }} was one of {{ queue | size }} queued and was
+          cancelled, and {{ uploaded.name }} was uploaded; all deleted. Latest message in the channel:
+          "{{ history.first.text }}". Created #{{ testChannel.name }}, renamed it
+          #{{ renamed.name }} (topic "{{ renamed.topic }}"), added and removed you
+          (removed: {{ removed.removed }}), and archived it.
