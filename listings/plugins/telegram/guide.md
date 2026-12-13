@@ -30,6 +30,10 @@ A bot can't message anyone first: the person has to open it and press **Start**.
    a positive number. That's the chat ID to send to.
 3. Save it in `.env` too, for example `TELEGRAM_CHAT_ID=987654321`.
 
+Tipeline hides values from `.env` in run output, IDs included, so a run shows the chat as
+`[REDACTED]`. The steps still get the real value. To see the chat in a run, type it into the
+workflow's Chat field instead of leaving it to `.env`.
+
 The bot's own ID (the number before the `:` in the token) is not a chat ID: sending to it
 fails with "the bot can't send messages to the bot".
 

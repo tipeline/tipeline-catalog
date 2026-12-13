@@ -120,6 +120,10 @@ DISCORD_SERVER_ID=123456789012345678
 DISCORD_CHANNEL_ID=987654321098765432
 ```
 
+Tipeline hides values from `.env` in run output, IDs included, so a run shows the channel as
+`[REDACTED]`, also inside message links. The steps still get the real value. To see the
+channel in a run, type it into the workflow's Channel field instead of leaving it to `.env`.
+
 Already invited the bot and need more permissions later? You don't have to invite it again:
 in **Server Settings** → **Roles**, open the bot's role (it has the bot's name) and turn the
 permissions on there.
