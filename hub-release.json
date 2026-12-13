@@ -1,8 +1,9 @@
 {
   "plugins": ["drupal", "drush", "google-drive", "google-docs", "gmail", "google-calendar", "google-sheets",
-    "telegram", "discord"],
+    "telegram", "discord", "slack"],
   "workflows": ["drupal-login-link", "drupal-health-summary", "drupal-database-backup", "drupal-files-backup",
     "drupal-restore-backup", "gmail-unread-emails", "telegram-send-message",
-    "telegram-ask-approval", "discord-ask-approval"],
+    "telegram-ask-approval", "discord-ask-approval",
+    "slack-ask-approval"],
   "apps": []
 }
