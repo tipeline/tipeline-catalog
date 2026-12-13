@@ -1,0 +1,13 @@
+changelog:
+  - version: 1.1.0
+    date: 2026-12-12
+    notes: >-
+      First release, with a setup guide (and a manifest that creates the Slack app in one
+      step). Sends messages with text or Block Kit blocks, optionally under another name and
+      icon; replies in threads and reads them; sends messages only one person sees; schedules
+      messages, lists and cancels them; edits and deletes the bot's messages; uploads and
+      deletes files; adds and removes reactions and lists who reacted, which is what the
+      "Slack: Ask for approval" workflow uses. Reads a channel's history; lists, gets,
+      creates, renames, archives and joins channels, sets their topic and description, lists
+      their members, and adds and removes people. Finds people by email or ID and lists the
+      workspace. Channels take names or links, messages their link, people their email.

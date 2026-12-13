@@ -62,7 +62,7 @@ scripts/                 check, sync, pack, publish
 | `onedrive` | `onedrive` | List, upload (any size), download or convert to PDF, folders, move, copy, share, delete |
 | `outlook` | `outlook` | Send, reply, draft, search, read, file, categorize, trash, save attachments |
 | `outlook-calendar` | `outlookcalendar` | Calendars, events (with Teams links), free/busy |
-| `slack` | `slack` | Messages and threads (text + blocks), files, reactions, channels, history, users |
+| `slack` | `slack` | Messages (text + blocks, custom name and icon, only-visible-to-one, scheduled), threads (reply, read), files, reactions and who reacted, history; channels (list, get, create, update, archive, join, members, invite, remove); people (by email, by ID, list) |
 | `stripe` | `stripe` | Customers, payment links, payments, invoices, subscriptions, refunds |
 | `teams` | `teams` | Channel posts and replies, chat messages, teams, channels, chats |
 | `telegram` | `telegram` | Bot messages (HTML/Markdown, buttons), photos, documents, videos, audio, GIFs, stickers, albums, locations; edits, pins, deletes; updates, button answers, file downloads; group info and admin |
@@ -71,7 +71,7 @@ scripts/                 check, sync, pack, publish
 
 Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-folder-files`,
 `docs-from-template`, `docs-document-text`, `outlook-unread-emails`, `excel-rows`,
-`slack-send-message`, `telegram-send-message`, `telegram-ask-approval`, `discord-ask-approval`, `github-open-issues`, `notion-database-rows`,
+`slack-send-message`, `slack-ask-approval`, `telegram-send-message`, `telegram-ask-approval`, `discord-ask-approval`, `github-open-issues`, `notion-database-rows`,
 `airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`, `drupal-login-link`,
 `drupal-health-summary`, `drupal-files-backup`, `drupal-database-backup`, `drupal-restore-backup`.
 
@@ -84,7 +84,7 @@ each one gets its first real run. Plugins move to this list once their demo
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`, `google-sheets`, `telegram`, `discord` | the other 14 plugins |
+| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`, `google-sheets`, `telegram`, `discord`, `slack` | the other 13 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
@@ -183,7 +183,7 @@ tipeline stop && tipeline start
 | `drupal-demo.yml` | nothing; it deletes its content (needs a Drupal site, see its description) |
 | `drush-demo.yml` | a database dump in `examples/downloads/` and re-exported config files; use a test site (see its description) |
 | `telegram-demo.yml` | nothing in your chat; it deletes its messages. With `TELEGRAM_GROUP_ID`, Telegram's "changed the group name" notices in that group |
-| `slack-demo.yml` | nothing; it deletes its messages and file |
+| `slack-demo.yml` | an archived private "tipeline-test-…" channel (bots can't delete channels); it deletes its messages, file and scheduled message |
 | `discord-demo.yml` | a "Tipeline test thread" (archives itself after an hour); with `DISCORD_TEST_MEMBER_ID`, that account out of the server (invite it again) |
 | `github-demo.yml` | a closed test issue, the test commits, one Actions run |
 | `notion-demo.yml` | two test pages in Notion's trash |
@@ -425,7 +425,7 @@ The names below are the ones the demos and hub workflows use.
 | Plugin | Variables | Where to get them |
 |---|---|---|
 | `telegram` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | @BotFather → /newbot. The chat id shows in `getUpdates` after you press Start in your bot. |
-| `slack` | `SLACK_BOT_TOKEN` (`xoxb-…`) | api.slack.com/apps → your app → OAuth & Permissions (scopes in the plugin header). Invite the bot to channels. |
+| `slack` | `SLACK_BOT_TOKEN` (`xoxb-…`) | api.slack.com/apps → your app → OAuth & Permissions (scopes in the plugin header; its setup guide has a manifest). Invite the bot to channels. Leave Token Rotation off. |
 | `discord` | `DISCORD_WEBHOOK_URL`, `DISCORD_BOT_TOKEN` | Channel → Integrations → Webhooks; discord.com/developers/applications → Bot. |
 | `github` | `GITHUB_TOKEN` | github.com/settings/personal-access-tokens (fine-grained). |
 | `notion` | `NOTION_TOKEN` (`ntn_…`) | notion.so/profile/integrations (Internal). Share pages/databases with it. |
