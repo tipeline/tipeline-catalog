@@ -1,11 +1,11 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Drupal: One-time login link for a user, sent by email'
 description: |
   Makes a one-time login link for the Drupal user with a given email address and emails it to that address, so it never shows up in a chat, a ticket or the run's results. Returns the account's user name and a summary; the link itself stays hidden.
 
   For support: someone is locked out or lost their password. The link works once and expires after a day (Drupal's default). It only ever goes to the account's own email address. Drush refuses blocked accounts.
 
-  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. In ~/.tipeline/.env set DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH (and DRUSH_SSH_PASSPHRASE if the key has one), DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/) and DRUSH_SITE_URI (the site's address, e.g. https://example.com), plus SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM for the email.
+  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. For the email, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
 author: Tipeline
 tags: [drupal, drush, login, log-in, one-time, link, password, reset, locked-out, access, support, user, account, email]
 
@@ -18,6 +18,37 @@ pipeline:
       description: The email address of the Drupal account, e.g. jane@example.com. The link is sent there.
       value: ''
       required: true
+      visibility: public
+
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10. Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
       visibility: public
 
     # Outputs
@@ -37,18 +68,64 @@ pipeline:
       output: true
 
     # Working data
+    - { type: object, name: site, value: {}, visibility: private }
     - { type: sshConnection, name: connection, visibility: private }
     - { type: object, name: found, value: {}, visibility: private }
     - { type: string, name: loginLink, value: '', secret: true, visibility: private }
 
   actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          const sshHost = pick(input.sshHost, env.sshHost);
+          if (!sshHost) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshUser,
+            sshKeyPath: pick(input.sshKeyPath, env.sshKeyPath),
+            projectDir,
+          };
+        context:
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: site
+
     - group: ssh
       name: connect
       params:
         config:
-          host: '{{ _env.DRUSH_SSH_HOST }}'
-          username: '{{ _env.DRUSH_SSH_USER }}'
-          privateKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+          host: '{{ site.sshHost }}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
           passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
       destination: connection
 
@@ -59,8 +136,8 @@ pipeline:
       label: Find the account
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
         command: 'user:information'
         args:
           - '--mail={{ email }}'
@@ -82,8 +159,8 @@ pipeline:
             name: userLogin
             params:
               connection: '{= connection =}'
-              projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-              uri: '{{ _env.DRUSH_SITE_URI }}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
               name: '{{ found.stdout | strip }}'
             destination: loginLink
 
@@ -117,11 +194,11 @@ pipeline:
         pass: '{{ _env.SMTP_PASS }}'
         from: '{{ _env.SMTP_FROM }}'
         to: '{{ email }}'
-        subject: 'Your login link for {{ _env.DRUSH_SITE_URI }}'
+        subject: 'Your login link for {{ site.url }}'
         text: |
           Hello,
 
-          Here is a one-time link to log in to {{ _env.DRUSH_SITE_URI }} as {{ found.stdout | strip }}:
+          Here is a one-time link to log in to {{ site.url }} as {{ found.stdout | strip }}:
 
           {{ loginLink }}
 

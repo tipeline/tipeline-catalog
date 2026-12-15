@@ -410,7 +410,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
   the restore needs Core's fix for resuming approved runs with empty live variables),
   `gmail-unread-emails` (1.0.1, 2026-11-27), and `telegram-send-message` and
-  `telegram-ask-approval` (1.0.0, 2026-11-29), `discord-ask-approval` and `slack-ask-approval` (1.0.0, 2026-12-12), `slack-send-message` (1.0.1, 2026-12-12) and `github-open-issues` (1.0.0, 2026-12-14).
+  `telegram-ask-approval` (1.0.0, 2026-11-29), `discord-ask-approval` and `slack-ask-approval` (1.0.0, 2026-12-12), `slack-send-message` (1.0.1, 2026-12-12), `github-open-issues` (1.0.0, 2026-12-14), and on 2026-12-15 `drush` 1.0.3, `drupal-database-backup` 1.1.0 and the new `drupal-config-drift` and `drupal-security-updates` (1.0.0).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **Only `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`,
@@ -419,20 +419,28 @@ plugin's docs examples and every plugin step in every YAML against that action's
   google-sheets 1.1.0; telegram 1.1.0 on 2026-11-29; discord 1.0.0 on 2026-12-06, and 1.1.0's demo, all 23 actions with moderation, on 2026-12-12, as were the approve, decline and timeout paths of the `discord-ask-approval` workflow; slack 1.1.0's demo, all 27 actions, on 2026-12-12 against the maintainer's test workspace, and the approve, decline and timeout paths of `slack-ask-approval`; github 1.1.0's demo, all 42 actions, on 2026-12-14 against a private test repository, from the CLI by Claude and in the desktop app by the maintainer, who also sent a real organization invite); the other 12, the other Google
   plugins included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
-- Not released yet: `drush` 1.0.3 (security check fixes: Composer 2.7 exit codes, sparse
-  advisory lists, pre-release versions read as Composer does, no duplicate advisories) and the
-  workflows `drupal-config-drift` and `drupal-security-updates` 1.0.0. Tested 2026-12-15
-  against a local copy of the maintainer's site, by Claude from the CLI and by the
-  maintainer in the app, installed from the Local Hub.
+- 2026-12-15 release (`npm run publish:hub -- drush drupal-config-drift drupal-security-updates
+  drupal-database-backup`): `drush` 1.0.3 fixes `securityCheck` (Composer 2.7 exit codes, sparse
+  advisory lists, pre-release versions read as Composer does, no duplicate advisories) and
+  `download` into an existing folder, which failed under plugin permissions. Tested against a
+  local copy of the maintainer's site by Claude from the CLI and by the maintainer in the app,
+  installed from the Local Hub (database backup: three runs with Google Drive retention).
+- **Held back, not yet tested in the app:** 1.1.0 of `drupal-restore-backup`,
+  `drupal-files-backup`, `drupal-health-summary` and `drupal-login-link` (site inputs; files
+  backup keeps the newest N). They're on `hub-release.json` at their old versions on the hub,
+  so **don't run a full `publish:hub`** until they're tested; publish by name until then.
 
 ## Open follow-ups
 
-- Drupal workflows take the site as inputs (site address, SSH host, user, key file,
+- Every Drupal workflow takes the site as inputs (site address, SSH host, user, key file,
   project folder), each falling back to its `DRUSH_*` value in `~/.tipeline/.env`, so one
-  workflow serves many sites and a future Drupal app can pass the site in. `drupal-config-drift`
-  and `drupal-security-updates` have them; give them to the five released Drupal workflows
-  with their next change (minor bump each). Key passphrases still come only from
-  `DRUSH_SSH_PASSPHRASE`; decide per-site secrets before the multi-site loop.
+  workflow serves many sites and a future Drupal app can pass the site in. Key passphrases
+  still come only from `DRUSH_SSH_PASSPHRASE`; decide per-site secrets before the multi-site
+  loop.
+- Plugins that save a file must create its folder only when it's missing: with
+  `"files": "workflow"` Core grants the file, not its folder, and Node refuses `mkdirSync`
+  (even recursive) on an existing folder outside the grant. Fixed in `drush` 1.0.3;
+  `google-drive`, `google-docs`, `onedrive`, `github` and `telegram` still do it.
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;

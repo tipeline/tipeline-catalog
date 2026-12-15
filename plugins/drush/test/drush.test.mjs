@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mockFetch, tempDir } from '../../../scripts/test-helpers.mjs';
 import plugin from '../index.mjs';
 
@@ -295,6 +297,32 @@ test('sqlDump resolves the file against the project folder and reads where Drush
   const autoResult = await actions.sqlDump(remote(auto, { gzip: 'false', skipCacheTables: false }));
   assert.match(auto.commands[0], /sql:dump --result-file=auto --no-ansi$/);
   assert.equal(autoResult.path, '/home/u/drush-backups/db/20261121/db.sql.gz');
+});
+
+// Core runs the plugin under Node's permission model and, with "files":
+// "workflow", grants the file when its folder exists (and the folder when it
+// doesn't). Downloading must work both ways, run after run.
+test('download works under Core\'s file grants, into an existing folder and a new one', () => {
+  const pluginDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const dir = fs.realpathSync(tempDir());
+  fs.mkdirSync(path.join(dir, 'backups'));
+  const run = (file, grant) => {
+    const script = `
+      import fs from 'node:fs';
+      const { default: plugin } = await import(${JSON.stringify(path.join(pluginDir, 'index.mjs'))});
+      const connection = { getFile: async (local) => fs.writeFileSync(local, 'dump-bytes'), execCommand: async () => ({ code: 0 }) };
+      const result = await plugin.actions.download({ connection, remotePath: '/tmp/site.sql.gz', localPath: ${JSON.stringify(file)} }, {});
+      console.log(result.size);`;
+    const flags = ['--permission', `--allow-fs-read=${pluginDir}`, ...grant.flatMap((g) => [`--allow-fs-read=${g}`, `--allow-fs-write=${g}`])];
+    return execFileSync(process.execPath, [...flags, '--input-type=module', '-e', script], { encoding: 'utf8' }).trim();
+  };
+  // Existing folder: only the file is granted.
+  const existing = path.join(dir, 'backups', 'site-1.sql.gz');
+  assert.equal(run(existing, [existing]), '10');
+  // Missing folder: the first missing folder is granted, as Core does.
+  const fresh = path.join(dir, 'new', 'deeper', 'site-2.sql.gz');
+  assert.equal(run(fresh, [path.join(dir, 'new'), path.join(dir, 'new') + '/*']), '10');
+  assert.ok(fs.existsSync(fresh));
 });
 
 test('download saves into a folder, refuses to overwrite, and can delete the remote file', async () => {
