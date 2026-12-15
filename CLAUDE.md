@@ -410,7 +410,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
   the restore needs Core's fix for resuming approved runs with empty live variables),
   `gmail-unread-emails` (1.0.1, 2026-11-27), and `telegram-send-message` and
-  `telegram-ask-approval` (1.0.0, 2026-11-29), `discord-ask-approval` and `slack-ask-approval` (1.0.0, 2026-12-12), `slack-send-message` (1.0.1, 2026-12-12) and `github-open-issues` (1.0.0, 2026-12-14).
+  `telegram-ask-approval` (1.0.0, 2026-11-29), `discord-ask-approval` and `slack-ask-approval` (1.0.0, 2026-12-12), `slack-send-message` (1.0.1, 2026-12-12), `github-open-issues` (1.0.0, 2026-12-14), and on 2026-12-15 `drush` 1.0.3, `drupal-database-backup` 1.1.0 and the new `drupal-config-drift` and `drupal-security-updates` (1.0.0).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **Only `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`,
@@ -419,13 +419,16 @@ plugin's docs examples and every plugin step in every YAML against that action's
   google-sheets 1.1.0; telegram 1.1.0 on 2026-11-29; discord 1.0.0 on 2026-12-06, and 1.1.0's demo, all 23 actions with moderation, on 2026-12-12, as were the approve, decline and timeout paths of the `discord-ask-approval` workflow; slack 1.1.0's demo, all 27 actions, on 2026-12-12 against the maintainer's test workspace, and the approve, decline and timeout paths of `slack-ask-approval`; github 1.1.0's demo, all 42 actions, on 2026-12-14 against a private test repository, from the CLI by Claude and in the desktop app by the maintainer, who also sent a real organization invite); the other 12, the other Google
   plugins included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
-- Not released yet: `drush` 1.0.3 (security check fixes: Composer 2.7 exit codes, sparse
-  advisory lists, pre-release versions read as Composer does, no duplicate advisories; and
-  `download` into an existing folder, which failed under plugin permissions) and the
-  workflows `drupal-config-drift` and `drupal-security-updates` 1.0.0; 1.1.0 of the five
-  released Drupal workflows (site inputs; the backups keep the newest N). Tested 2026-12-15
-  against a local copy of the maintainer's site, by Claude from the CLI and by the
-  maintainer in the app, installed from the Local Hub.
+- 2026-12-15 release (`npm run publish:hub -- drush drupal-config-drift drupal-security-updates
+  drupal-database-backup`): `drush` 1.0.3 fixes `securityCheck` (Composer 2.7 exit codes, sparse
+  advisory lists, pre-release versions read as Composer does, no duplicate advisories) and
+  `download` into an existing folder, which failed under plugin permissions. Tested against a
+  local copy of the maintainer's site by Claude from the CLI and by the maintainer in the app,
+  installed from the Local Hub (database backup: three runs with Google Drive retention).
+- **Held back, not yet tested in the app:** 1.1.0 of `drupal-restore-backup`,
+  `drupal-files-backup`, `drupal-health-summary` and `drupal-login-link` (site inputs; files
+  backup keeps the newest N). They're on `hub-release.json` at their old versions on the hub,
+  so **don't run a full `publish:hub`** until they're tested; publish by name until then.
 
 ## Open follow-ups
 
