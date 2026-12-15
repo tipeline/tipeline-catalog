@@ -1,4 +1,13 @@
 changelog:
+  - version: 1.0.3
+    date: 2026-12-15
+    notes: >-
+      Security updates are no longer missed. The check now reads version ranges the way
+      Composer does, so a pre-release such as 6.3.0-beta7 counts as affected. It reads every
+      advisory drupal.org and Composer report, including lists Composer sends as objects, and
+      works with Composer 2.7, whose audit used to fail. Advisories Composer repeats from
+      drupal.org are listed once. Downloads into a folder that already exists work again;
+      since 1.0.2 every backup after the first one into the same folder failed.
   - version: 1.0.2
     date: 2026-12-09
     notes: >-

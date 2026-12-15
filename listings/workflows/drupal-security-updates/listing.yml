@@ -1,0 +1,10 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-12-15
+    notes: >-
+      First release. Checks a Drupal site's core and modules against drupal.org's security
+      advisories, and optionally its PHP libraries with composer audit, and returns the
+      packages to update with each advisory's risk and link, and the composer command to run.
+      Raises an alert in Tipeline, critical for Critical and Highly critical advisories, which
+      closes once the site is secure, and can email the summary. Needs the Drush plugin
+      (1.0.3 or later).
