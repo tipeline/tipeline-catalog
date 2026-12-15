@@ -50,7 +50,7 @@ scripts/                 check, sync, pack, publish
 | `drupal` | `drupal` | Drupal content over JSON:API, plus any authorized API call |
 | `drush` | `drush` | Drush over SSH or locally: status, cache, updates, deploy, config, cron, security, logs, login links, database dumps, file transfer |
 | `excel` | `excel` | Read, find, append and update rows in OneDrive/SharePoint workbooks; create workbooks and sheets |
-| `github` | `github` | Issues and comments, pull requests, files, releases, Actions runs |
+| `github` | `github` | Issues and comments, pull requests and reviews, branches, files, repositories and traffic, releases, organization invites, Actions workflows and runs |
 | `gmail` | `gmail` | Send (with sender name or alias), reply, search, read messages and threads, drafts (create, list, send, delete), labels (create, add, remove), trash and untrash, save attachments |
 | `google-calendar` | `googlecalendar` | Calendars, events (with Meet links), quick add, free/busy |
 | `google-docs` | `googledocs` | Create from Markdown/HTML, fill templates, read, edit, export |
@@ -84,7 +84,7 @@ each one gets its first real run. Plugins move to this list once their demo
 
 | Ran against the real service | Unit-tested only |
 |---|---|
-| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`, `google-sheets`, `telegram`, `discord`, `slack` | the other 13 plugins |
+| `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`, `google-sheets`, `telegram`, `discord`, `slack`, `github` | the other 12 plugins |
 
 If you run a demo, an issue saying whether it worked (and the error if it didn't) helps a
 lot.
@@ -185,7 +185,7 @@ tipeline stop && tipeline start
 | `telegram-demo.yml` | nothing in your chat; it deletes its messages. With `TELEGRAM_GROUP_ID`, Telegram's "changed the group name" notices in that group |
 | `slack-demo.yml` | an archived private "tipeline-test-…" channel (bots can't delete channels); it deletes its messages, file and scheduled message |
 | `discord-demo.yml` | a "Tipeline test thread" (archives itself after an hour); with `DISCORD_TEST_MEMBER_ID`, that account out of the server (invite it again) |
-| `github-demo.yml` | a closed test issue, the test commits, one Actions run |
+| `github-demo.yml` | a closed test issue, a closed (merged) test pull request, the test commits, one Actions run; with `GITHUB_INVITE_TOKEN`, a pending organization invitation |
 | `notion-demo.yml` | two test pages in Notion's trash |
 | `airtable-demo.yml` | nothing; it deletes its records |
 | `trello-demo.yml` | nothing; it deletes its card |
@@ -427,7 +427,7 @@ The names below are the ones the demos and hub workflows use.
 | `telegram` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | @BotFather → /newbot. The chat id shows in `getUpdates` after you press Start in your bot. |
 | `slack` | `SLACK_BOT_TOKEN` (`xoxb-…`) | api.slack.com/apps → your app → OAuth & Permissions (scopes in the plugin header; its setup guide has a manifest). Invite the bot to channels. Leave Token Rotation off. |
 | `discord` | `DISCORD_WEBHOOK_URL`, `DISCORD_BOT_TOKEN` | Channel → Integrations → Webhooks; discord.com/developers/applications → Bot. |
-| `github` | `GITHUB_TOKEN` | github.com/settings/personal-access-tokens (fine-grained). |
+| `github` | `GITHUB_TOKEN` | github.com/settings/personal-access-tokens (fine-grained; permissions in its setup guide). |
 | `notion` | `NOTION_TOKEN` (`ntn_…`) | notion.so/profile/integrations (Internal). Share pages/databases with it. |
 | `airtable` | `AIRTABLE_TOKEN` (`pat…`) | airtable.com/create/tokens. |
 | `trello` | `TRELLO_API_KEY`, `TRELLO_TOKEN` | trello.com/power-ups/admin → API key, then the Token link. |
@@ -443,7 +443,8 @@ Hub workflows that send email use Core's `email` action with `SMTP_HOST`, `SMTP_
 
 The demos also read a few test targets: `SLACK_CHANNEL`, `SLACK_EMAIL`, `DISCORD_SERVER_ID`,
 `DISCORD_CHANNEL_ID`, `DISCORD_TEST_MEMBER_ID` + `DISCORD_TEST_ROLE` (optional, for the
-moderation steps: a second account of your own and a role for it), `GITHUB_REPO`, `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
+moderation steps: a second account of your own and a role for it), `GITHUB_REPO`, `GITHUB_INVITE_TOKEN` +
+`GITHUB_INVITE_ORG` + `GITHUB_INVITE_EMAIL` (optional: a token owned by an organization you own, the organization, and an address of yours; sends a real invitation), `NOTION_PAGE`, `NOTION_DATABASE`, `AIRTABLE_BASE`,
 `TRELLO_BOARD`, `JIRA_PROJECT`, `TWILIO_TO`, `TEAMS_TEAM`, `TEAMS_CHANNEL`, `TEAMS_CHAT_TO`, and
 `TELEGRAM_GROUP_ID` (optional: a test group where the bot is an admin).
 

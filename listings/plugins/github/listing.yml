@@ -1,0 +1,13 @@
+changelog:
+  - version: 1.1.0
+    date: 2026-12-14
+    notes: >-
+      First release, with a setup guide. Issues: create, get, search, list, update (close
+      with a reason, set or add labels and assignees), comment, edit comments, lock and
+      unlock. Pull requests: create, get (details, diff or patch), update, close and reopen,
+      merge (merge, squash or rebase) and list; reviews: create, get, list and edit. Branches:
+      create and delete. Files: read, list (with subfolders), create or update, delete.
+      Repositories: get, list a user's or organization's, license, community profile, and
+      traffic (popular pages and referrers). Releases: create, get (by id, tag or "latest"),
+      list, update and delete. Actions: list, get, run, enable and disable workflows, and
+      list runs. Invites people to an organization.
