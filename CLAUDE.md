@@ -410,7 +410,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
   the restore needs Core's fix for resuming approved runs with empty live variables),
   `gmail-unread-emails` (1.0.1, 2026-11-27), and `telegram-send-message` and
-  `telegram-ask-approval` (1.0.0, 2026-11-29), `discord-ask-approval` and `slack-ask-approval` (1.0.0, 2026-12-12), and `slack-send-message` (1.0.1, 2026-12-12).
+  `telegram-ask-approval` (1.0.0, 2026-11-29), `discord-ask-approval` and `slack-ask-approval` (1.0.0, 2026-12-12), `slack-send-message` (1.0.1, 2026-12-12) and `github-open-issues` (1.0.0, 2026-12-14).
 - All unit tests and `check` pass; CI (`.github/workflows/ci.yml`) runs `check --strict` and
   `npm test` against tipeline `main` on every push and pull request.
 - **Only `drupal`, `drush`, `google-drive`, `google-docs`, `gmail`, `google-calendar`,

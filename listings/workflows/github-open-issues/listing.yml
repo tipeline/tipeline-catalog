@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-12-14
+    notes: >-
+      First release. Lists the open issues in a GitHub repository, optionally only those with a
+      label or assigned to someone, and returns each issue's number, title, labels, assignees,
+      age and link, how many there are, and a summary with the oldest issue and the most common
+      labels. Pull requests are left out. Needs the GitHub plugin.
