@@ -1,40 +1,145 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Test: GitHub plugin'
 description: >
-  Runs every github action against a test repository: opens a "Tipeline test" issue,
-  reads, searches, labels and comments on it, then closes it as not planned; lists pull
-  requests; creates, updates, reads and deletes a file; creates and deletes a draft
-  release; adds a small Actions workflow, runs it, lists its runs and deletes the
-  workflow file. Leaves behind the closed issue (GitHub's REST API can't delete issues),
-  the commits, and the workflow's run in the Actions tab.
+  Runs every github action against a test repository. Repository: reads it, lists the
+  owner's repositories, its license, community profile, traffic (popular pages and
+  referrers) and top folder. Issues: opens a "Tipeline test" issue, reads, searches and
+  lists it, comments and edits the comment, locks and unlocks it, then closes it as not
+  planned. Files: creates, updates, reads and deletes a file. Pull requests: creates the
+  "tipeline-test-branch" branch with a file, lists its files, opens a pull request, reads it
+  as details, diff and patch, renames, closes and reopens it, comments, reviews it (a
+  comment review, since GitHub doesn't let you approve your own), reads, lists and edits
+  the review, squash-merges it, deletes the branch and the merged file. Releases: creates a
+  draft, reads it by id and by tag, lists and edits it, deletes it with its tag. Actions:
+  adds a small workflow, lists and reads it, runs it, lists its runs, disables and enables
+  it, and deletes the file. With GITHUB_INVITE_TOKEN, GITHUB_INVITE_ORG and
+  GITHUB_INVITE_EMAIL set, it also invites that email to the organization.
+
+  Leaves behind the closed issue and the closed pull request (GitHub's REST API can't
+  delete them), the test commits on the default branch, and the workflow's run in the
+  Actions tab; with the invite, a pending invitation (cancel it under the organization's
+  People → Invitations).
 
   Setup:
-    1. npm run sync in tipeline-catalog, then turn the GitHub plugin on.
+    1. npm run sync in tipeline-catalog (or install GitHub from the Local Hub), then turn
+       the GitHub plugin on.
     2. Create a test repository (it can be private) with at least one commit, e.g. a
-       README.
+       README. Use one you don't mind getting test commits on its default branch.
     3. Create a fine-grained token at https://github.com/settings/personal-access-tokens
-       for that repository only, with repository permissions Issues, Contents, Actions
-       and Workflows set to Read and write, and Pull requests set to Read.
+       for that repository only, with repository permissions Actions, Contents, Issues,
+       Pull requests and Workflows set to Read and write, and Administration set to Read
+       (for the traffic steps).
     4. In ~/.tipeline/.env set GITHUB_TOKEN=github_pat_… and GITHUB_REPO=<owner>/<name>.
+    5. Optional, for the organization invite: a second fine-grained token whose resource
+       owner is an organization you own, with the organization permission Members set to
+       Read and write (the repository token can't be used: it belongs to your account).
+       Put it in GITHUB_INVITE_TOKEN, plus GITHUB_INVITE_ORG=<org> and
+       GITHUB_INVITE_EMAIL=<an address of yours that isn't on your GitHub account>. GitHub
+       emails a real invitation. Without GITHUB_INVITE_TOKEN the step is skipped.
 author: Tipeline
 tags: [test, github]
 
 pipeline:
   variables:
+    - { type: object, name: repository, value: {} }
+    - { type: array, name: repositories, value: [] }
+    - { type: object, name: license, value: {} }
+    - { type: object, name: profile, value: {} }
+    - { type: array, name: paths, value: [] }
+    - { type: array, name: referrers, value: [] }
+    - { type: array, name: topFiles, value: [] }
     - { type: object, name: issue, value: {} }
     - { type: object, name: fetched, value: {} }
     - { type: array, name: found, value: [] }
+    - { type: array, name: listed, value: [] }
     - { type: object, name: comment, value: {} }
+    - { type: object, name: editedComment, value: {} }
+    - { type: object, name: locked, value: {} }
     - { type: object, name: closed, value: {} }
-    - { type: array, name: pulls, value: [] }
     - { type: object, name: created, value: {} }
     - { type: object, name: updated, value: {} }
     - { type: object, name: file, value: {} }
+    - { type: object, name: branch, value: {} }
+    - { type: array, name: branchFiles, value: [] }
+    - { type: object, name: pull, value: {} }
+    - { type: object, name: pullDetails, value: {} }
+    - { type: object, name: diff, value: {} }
+    - { type: object, name: patch, value: {} }
+    - { type: object, name: reopened, value: {} }
+    - { type: array, name: pulls, value: [] }
+    - { type: object, name: review, value: {} }
+    - { type: object, name: fetchedReview, value: {} }
+    - { type: object, name: editedReview, value: {} }
+    - { type: array, name: reviews, value: [] }
+    - { type: object, name: merge, value: {} }
     - { type: object, name: release, value: {} }
+    - { type: object, name: releaseById, value: {} }
+    - { type: array, name: releases, value: [] }
+    - { type: object, name: editedRelease, value: {} }
+    - { type: object, name: releaseByTag, value: {} }
+    - { type: array, name: workflows, value: [] }
+    - { type: object, name: workflow, value: {} }
     - { type: object, name: run, value: {} }
     - { type: array, name: runs, value: [] }
+    - { type: object, name: disabled, value: {} }
+    - { type: object, name: invitation, value: {} }
 
   actions:
+    # ── Repository ──────────────────────────────────────────────────────────
+    - group: github
+      name: getRepository
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+      destination: repository
+
+    - group: github
+      name: listRepositories
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        owner: '{{ repository.owner }}'
+        maxResults: 5
+      destination: repositories
+
+    - group: github
+      name: getLicense
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+      destination: license
+
+    # GitHub may not offer the community profile for some private repositories.
+    - group: github
+      name: getCommunityProfile
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+      destination: profile
+      onError: continue
+
+    - group: github
+      name: listPopularPaths
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+      destination: paths
+
+    - group: github
+      name: listReferrers
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+      destination: referrers
+
+    - group: github
+      name: listFiles
+      label: List the top folder
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+      destination: topFiles
+
+    # ── Issues ──────────────────────────────────────────────────────────────
     - group: github
       name: createIssue
       params:
@@ -52,8 +157,8 @@ pipeline:
         issue: '{{ issue.url }}'
       destination: fetched
 
-    # New issues take a few seconds to show up in search, so this may not find
-    # the one just opened.
+    # New issues take a few seconds to show up in search and in filtered lists,
+    # so this and listIssues may not find the one just opened.
     - group: github
       name: searchIssues
       params:
@@ -64,12 +169,43 @@ pipeline:
       destination: found
 
     - group: github
+      name: listIssues
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        labels: tipeline-test
+        maxResults: 10
+      destination: listed
+
+    - group: github
       name: addComment
       params:
         token: '{{ _env.GITHUB_TOKEN }}'
         issue: '{{ issue.url }}'
         body: A **Tipeline test** comment.
       destination: comment
+
+    - group: github
+      name: editComment
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        comment: '{{ comment.url }}'
+        body: A **Tipeline test** comment, edited.
+      destination: editedComment
+
+    - group: github
+      name: lockIssue
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        issue: '{{ issue.url }}'
+        reason: resolved
+      destination: locked
+
+    - group: github
+      name: unlockIssue
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        issue: '{{ issue.url }}'
 
     - group: github
       name: updateIssue
@@ -83,15 +219,7 @@ pipeline:
         addLabels: done
       destination: closed
 
-    - group: github
-      name: listPullRequests
-      params:
-        token: '{{ _env.GITHUB_TOKEN }}'
-        repo: '{{ _env.GITHUB_REPO }}'
-        state: all
-        maxResults: 5
-      destination: pulls
-
+    # ── Files ───────────────────────────────────────────────────────────────
     - group: github
       name: createOrUpdateFile
       label: Create a file
@@ -130,6 +258,176 @@ pipeline:
         path: tipeline-test/hello.md
         message: Tipeline test – delete the file
 
+    # ── Branches, pull requests and reviews ─────────────────────────────────
+    - group: github
+      name: createBranch
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        branch: tipeline-test-branch
+      destination: branch
+
+    - group: github
+      name: createOrUpdateFile
+      label: Commit a file to the branch
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: tipeline-test/pull-request.md
+        content: "# Tipeline test\n\nAdded by a pull request.\n"
+        message: Tipeline test – add a file in a pull request
+        branch: tipeline-test-branch
+
+    - group: github
+      name: listFiles
+      label: List the branch's test folder
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: tipeline-test
+        ref: tipeline-test-branch
+        recursive: true
+      destination: branchFiles
+
+    - group: github
+      name: createPullRequest
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        head: tipeline-test-branch
+        title: Tipeline test pull request
+        body: Opened by the Tipeline GitHub plugin demo. It merges itself.
+      destination: pull
+
+    - group: github
+      name: getPullRequest
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+      destination: pullDetails
+
+    - group: github
+      name: getPullRequest
+      label: Get the diff
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+        format: diff
+      destination: diff
+
+    - group: github
+      name: getPullRequest
+      label: Get the patch
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.number }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        format: patch
+      destination: patch
+
+    - group: github
+      name: updatePullRequest
+      label: Rename and close
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+        title: Tipeline test pull request (renamed)
+        state: closed
+
+    - group: github
+      name: updatePullRequest
+      label: Reopen
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+        state: open
+      destination: reopened
+
+    - group: github
+      name: listPullRequests
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        head: tipeline-test-branch
+        state: all
+        maxResults: 5
+      destination: pulls
+
+    - group: github
+      name: addComment
+      label: Comment on the pull request
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        issue: '{{ pull.url }}'
+        body: A **Tipeline test** comment on a pull request.
+
+    - group: github
+      name: createReview
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+        event: comment
+        body: A Tipeline test review.
+      destination: review
+
+    - group: github
+      name: getReview
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+        review: '{{ review.id }}'
+      destination: fetchedReview
+
+    - group: github
+      name: updateReview
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+        review: '{{ review.id }}'
+        body: A Tipeline test review, edited.
+      destination: editedReview
+
+    - group: github
+      name: listReviews
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+      destination: reviews
+
+    # GitHub works out whether a reopened pull request can merge in the
+    # background; give it a moment.
+    - group: flow
+      name: wait
+      params:
+        timeout: 5000
+
+    - group: github
+      name: mergePullRequest
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        pullRequest: '{{ pull.url }}'
+        method: squash
+        commitTitle: Tipeline test – squash-merge the test pull request
+        sha: '{{ pullDetails.headSha }}'
+      destination: merge
+
+    - group: github
+      name: deleteBranch
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        branch: tipeline-test-branch
+
+    - group: github
+      name: deleteFile
+      label: Remove the merged file
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        path: tipeline-test/pull-request.md
+        message: Tipeline test – remove the merged file
+
+    # ── Releases ────────────────────────────────────────────────────────────
     - group: github
       name: createRelease
       params:
@@ -142,6 +440,51 @@ pipeline:
       destination: release
 
     - group: github
+      name: getRelease
+      label: Get the release by id
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        release: '{{ release.id }}'
+      destination: releaseById
+
+    # The release list takes a few seconds to include a new release.
+    - group: flow
+      name: wait
+      params:
+        timeout: 3000
+
+    - group: github
+      name: listReleases
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        includeDrafts: true
+        maxResults: 10
+      destination: releases
+
+    - group: github
+      name: updateRelease
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        release: '{{ release.id }}'
+        name: Tipeline test release (edited)
+        prerelease: 'yes'
+      destination: editedRelease
+
+    # A draft's tag isn't looked up by GitHub's tag endpoint; the plugin finds
+    # it in the release list.
+    - group: github
+      name: getRelease
+      label: Get the draft by tag
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        release: tipeline-test
+      destination: releaseByTag
+
+    - group: github
       name: deleteRelease
       params:
         token: '{{ _env.GITHUB_TOKEN }}'
@@ -149,6 +492,7 @@ pipeline:
         release: '{{ release.id }}'
         deleteTag: true
 
+    # ── Actions workflows ───────────────────────────────────────────────────
     - group: github
       name: createOrUpdateFile
       label: Add a test Actions workflow
@@ -176,6 +520,21 @@ pipeline:
         timeout: 10000
 
     - group: github
+      name: listWorkflows
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+      destination: workflows
+
+    - group: github
+      name: getWorkflow
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        workflow: tipeline-test.yml
+      destination: workflow
+
+    - group: github
       name: triggerWorkflow
       params:
         token: '{{ _env.GITHUB_TOKEN }}'
@@ -199,6 +558,21 @@ pipeline:
       destination: runs
 
     - group: github
+      name: disableWorkflow
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        workflow: tipeline-test.yml
+      destination: disabled
+
+    - group: github
+      name: enableWorkflow
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ _env.GITHUB_REPO }}'
+        workflow: '{{ workflow.url }}'
+
+    - group: github
       name: deleteFile
       label: Remove the test workflow
       params:
@@ -207,12 +581,52 @@ pipeline:
         path: .github/workflows/tipeline-test.yml
         message: Tipeline test – remove the workflow
 
+    # ── Organization invite (optional: sends a real email) ──────────────────
+    - group: flow
+      name: ifConditional
+      label: Invite set
+      params:
+        firstOperand: '{{ _env.GITHUB_INVITE_TOKEN }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: github
+            name: inviteToOrganization
+            params:
+              token: '{{ _env.GITHUB_INVITE_TOKEN }}'
+              org: '{{ _env.GITHUB_INVITE_ORG }}'
+              invitee: '{{ _env.GITHUB_INVITE_EMAIL }}'
+            destination: invitation
+
     - group: system
       name: message
       params:
         text: >
-          Issue #{{ issue.number }} opened, commented, and closed ({{ closed.stateReason }});
-          search found {{ found | size }}. {{ pulls | size }} pull requests. File
-          {{ created.path }} created, updated, read ("{{ file.content | strip_newlines | truncate: 40 }}")
-          and deleted. Draft release {{ release.tag }} created and deleted. Workflow run
-          started ({{ run.url }}); latest run status: {{ runs.first.status }}.
+          Repository {{ repository.fullName }} ({{ repository.visibility }}, default branch
+          {{ repository.defaultBranch }}); {{ repositories | size }} of the owner's repositories
+          listed; license: {{ license.name | default: 'none' }}; community health:
+          {{ profile.healthPercentage | default: 'n/a' }}%; {{ paths | size }} popular pages and
+          {{ referrers | size }} referrers; {{ topFiles | size }} entries in the top folder.
+
+          Issue #{{ issue.number }} opened, listed ({{ listed | size }} with the label; search
+          found {{ found | size }}), commented and edited ("{{ editedComment.body }}"), locked
+          ({{ locked.reason }}) and unlocked, closed ({{ closed.stateReason }}).
+
+          File {{ created.path }} created, updated, read ("{{ file.content | strip_newlines | truncate: 40 }}")
+          and deleted.
+
+          Branch {{ branch.branch }} with {{ branchFiles | size }} test file(s); pull request
+          #{{ pull.number }} opened, read ({{ diff.content | size }}-character diff,
+          {{ patch.content | size }}-character patch), closed and reopened ({{ reopened.state }}),
+          {{ pulls | size }} listed; review {{ review.state }}, edited to
+          "{{ editedReview.body }}", {{ reviews | size }} listed; merged: {{ merge.merged }}
+          ({{ merge.commit | slice: 0, 7 }}); branch and file deleted.
+
+          Draft release {{ release.tag }} created, read by id and by tag ({{ releaseByTag.name }}),
+          {{ releases | size }} listed, edited (pre-release: {{ editedRelease.prerelease }}),
+          deleted.
+
+          {{ workflows | size }} Actions workflow(s); {{ workflow.name }} run
+          ({{ run.url }}), latest run status {{ runs.first.status }}; disabled
+          ({{ disabled.enabled }}) and enabled again; file deleted.
+          {% if invitation.id %}Invitation {{ invitation.id }} sent to {{ invitation.email }}.{% else %}No invitation sent.{% endif %}
