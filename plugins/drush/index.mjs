@@ -203,7 +203,9 @@ async function runProgram(params, task, actionName, programPath, args, { okCodes
   result.stderr = stripAnsi(result.stderr);
   result.command = shown;
 
-  if (!okCodes.includes(result.code)) {
+  // okCodes: a list, or a function for programs whose exit code carries data.
+  const ok = typeof okCodes === 'function' ? okCodes(result.code) : okCodes.includes(result.code);
+  if (!ok) {
     const message = (result.stderr.trim() || result.stdout.trim() || '(no output)').split('\n').slice(-15).join('\n');
     const error = new Error(`${errorName} error: ${shown} exited with code ${result.code} - ${message}`);
     error.code = result.code;
@@ -281,8 +283,13 @@ async function drupalAdvisories(names) {
       throw new Error(`drupal.org advisories API error: ${response.status} ${response.statusText} - ${(await response.text()).slice(0, 300)}`);
     }
     const found = (await response.json()).advisories;
-    // An empty result comes back as [] rather than {}.
-    if (found && !Array.isArray(found)) Object.assign(advisories, found);
+    // An empty result comes back as [] rather than {}, and a package's list
+    // may be an object keyed by index (a sparse PHP array).
+    if (found && !Array.isArray(found)) {
+      for (const [name, list] of Object.entries(found)) {
+        advisories[name] = Array.isArray(list) ? list : Object.values(list ?? {});
+      }
+    }
   }
   return advisories;
 }
@@ -296,7 +303,13 @@ function parseVersion(text) {
   const numbers = match[1].split('.').map(Number);
   while (numbers.length < 4) numbers.push(0);
   const stability = STABILITY[(match[2] ?? 'stable').toLowerCase()];
-  return { numbers, stability, stabilityNumber: Number(match[3] || 0), given: match[1].split('.').length };
+  return {
+    numbers,
+    stability,
+    stabilityNumber: Number(match[3] || 0),
+    given: match[1].split('.').length,
+    explicit: Boolean(match[2]),
+  };
 }
 
 function compareVersions(a, b) {
@@ -318,22 +331,26 @@ function matchesTerm(version, term) {
   const target = parseVersion(match[2]);
   if (!target) return true; // unreadable: count it as affected rather than hide it
   const cmp = compareVersions(version, target);
+  // As in Composer, a bare ">=6.3.0" or "<6.3.2" means from or before
+  // 6.3.0-dev: 6.3.0-beta7 is ">=6.3.0" (so affected by ">=6.3.0 <6.3.2"),
+  // and 6.3.2-beta1 isn't "<6.3.2". ^ and ~ start at -dev too.
+  const fromDev = target.explicit ? cmp : compareVersions(version, { ...target, stability: 0, stabilityNumber: 0 });
   switch (match[1]) {
-    case '<': return cmp < 0;
+    case '<': return fromDev < 0;
     case '<=': return cmp <= 0;
     case '>': return cmp > 0;
-    case '>=': return cmp >= 0;
+    case '>=': return fromDev >= 0;
     case '!=': return cmp !== 0;
     case '^': {
       // ^1.2.3 → <2.0.0; ^0.3 → <0.4.0
       const upper = target.numbers[0] > 0 ? [target.numbers[0] + 1, 0, 0, 0] : [0, target.numbers[1] + 1, 0, 0];
-      return cmp >= 0 && compareVersions(version, { numbers: upper, stability: 0, stabilityNumber: 0 }) < 0;
+      return fromDev >= 0 && compareVersions(version, { numbers: upper, stability: 0, stabilityNumber: 0 }) < 0;
     }
     case '~': {
       // ~1.2 → <2.0; ~1.2.3 → <1.3.0
       const keep = Math.max(target.given - 1, 1);
       const upper = target.numbers.map((n, i) => (i < keep - 1 ? n : i === keep - 1 ? n + 1 : 0));
-      return cmp >= 0 && compareVersions(version, { numbers: upper, stability: 0, stabilityNumber: 0 }) < 0;
+      return fromDev >= 0 && compareVersions(version, { numbers: upper, stability: 0, stabilityNumber: 0 }) < 0;
     }
     default: return cmp === 0;
   }
@@ -412,7 +429,7 @@ export default {
   description:
     'Runs Drush on a Drupal site over SSH or locally: status, cache rebuild, updates, deploy, config, cron, modules, security updates, logs, login links, database dumps and file transfer.',
   author: 'Tipeline',
-  version: '1.0.2',
+  version: '1.0.3',
   image: 'image.png',
 
   actions: {
@@ -551,19 +568,36 @@ export default {
       }
 
       // scope: all adds composer audit's findings for the PHP libraries
-      // (Symfony, Guzzle, Twig, …). It exits 1–3 when it finds something.
+      // (Symfony, Guzzle, Twig, …). Its exit code says what it found: 1–3
+      // since Composer 2.8, the number of advisories before (2.7 exits 23
+      // for 23), so any code goes and the JSON report decides.
       if (scope === 'all') {
         const result = await composerRun(params, task, 'securityCheck', ['audit', '--format=json', '--locked'], {
-          okCodes: [0, 1, 2, 3],
+          okCodes: () => true,
         });
         const report = parseJson(result, 'securityCheck');
-        if (!report || typeof report !== 'object') {
-          throw new Error(`Composer error: ${result.command} exited with code ${result.code} - ${outputOf(result) || '(no output)'}`);
+        if (!report || typeof report !== 'object' || !('advisories' in report)) {
+          const message = (result.stderr.trim() || result.stdout.trim() || '(no output)').split('\n').slice(-15).join('\n');
+          throw new Error(`Composer error: ${result.command} exited with code ${result.code} - ${message}`);
         }
         const versions = Object.fromEntries(packages.map(({ name, version }) => [name, version]));
-        const seen = new Set(updates.map((update) => update.advisoryId));
-        for (const advisory of Object.values(report.advisories ?? {}).flat()) {
-          if (seen.has(advisory.advisoryId)) continue;
+        // Composer also reports drupal.org's advisories, under Packagist ids:
+        // skip those already listed (same id, link or CVE for the package).
+        const keys = (update) => [
+          update.advisoryId,
+          update.link && `${update.name} ${update.link}`,
+          update.cve && `${update.name} ${update.cve}`,
+        ].filter(Boolean);
+        const seen = new Set(updates.flatMap(keys));
+        // Each package's advisories are a list, or an object keyed by index
+        // when Composer filtered some out (PHP's json_encode of a sparse array).
+        const reported = Object.values(report.advisories ?? {}).flatMap((list) =>
+          Array.isArray(list) ? list : Object.values(list ?? {})
+        );
+        for (const advisory of reported) {
+          const candidate = { name: advisory.packageName, advisoryId: advisory.advisoryId, link: advisory.link, cve: advisory.cve };
+          if (keys(candidate).some((key) => seen.has(key))) continue;
+          for (const key of keys(candidate)) seen.add(key);
           updates.push({
             name: advisory.packageName,
             ...(versions[advisory.packageName] ? { version: versions[advisory.packageName] } : {}),
