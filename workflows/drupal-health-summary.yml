@@ -1,11 +1,11 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Drupal: Daily health summary for a site'
 description: |
   Checks a Drupal site's health with Drush and from outside, then sums it up in one message. Covers Drush status, status report errors, errors logged in the last 24 hours, queue backlog, when cron last ran, TLS (SSL) certificate expiry and home page response time. Returns ok, warning or critical, the problems found, the figures and a summary.
 
   Meant to run on a schedule, say every morning: when something is wrong it raises an alert in Tipeline (Needs you), which closes again on the first run that finds nothing, and it can email the summary too. What counts as a problem: the site not answering, an HTTP error, a page slower than 3 seconds, a certificate with 21 days or less left, a status report error, any error in the log, cron not run for 25 hours, a queue with 500 items or more, or maintenance mode on. The log counts need the Database Logging (dblog) module.
 
-  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. In ~/.tipeline/.env set DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH (and DRUSH_SSH_PASSPHRASE if the key has one), DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/) and DRUSH_SITE_URI (the site's address, e.g. https://example.com). To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
 author: Tipeline
 tags: [drupal, drush, health, monitoring, uptime, status, errors, logs, watchdog, cron, queues, ssl, tls, certificate, expiry, response-time, daily, report, check]
 
@@ -16,6 +16,37 @@ pipeline:
       name: emailTo
       label: Email to
       description: Email address to send the summary to, every run. Empty = no email, only the alert and the results.
+      value: ''
+      visibility: public
+
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10. Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
       value: ''
       visibility: public
 
@@ -66,22 +97,38 @@ pipeline:
     - { type: object, name: result, value: {}, visibility: private }
 
   actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
     - group: script
       name: runScript
-      label: Work out what to check
+      label: Work out which site and what to check
       params:
         code: |
-          const url = String(siteUri || '').trim().replace(/\/+$/, '');
-          if (!/^https?:\/\//i.test(url)) {
-            throw new Error('Set DRUSH_SITE_URI in ~/.tipeline/.env to the site\'s address, e.g. https://example.com: the workflow loads that page and checks its certificate.');
-          }
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
           const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          const sshHost = pick(input.sshHost, env.sshHost);
+          if (!sshHost) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
           // Errors and worse (Drupal's severities 0-3) logged in the last 24 hours, by type.
           // {watchdog} with --db-prefix works with table prefixes too.
           const since = Math.floor(Date.now() / 1000) - 24 * 60 * 60;
           return {
             url,
             host,
+            sshHost,
+            sshUser,
+            sshKeyPath: pick(input.sshKeyPath, env.sshKeyPath),
+            projectDir,
             https: /^https:/i.test(url),
             logQuery: [
               '--db-prefix',
@@ -90,7 +137,18 @@ pipeline:
             alertKey: 'drupal-health-' + host,
           };
         context:
-          siteUri: '{{ _env.DRUSH_SITE_URI }}'
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
       destination: site
 
     # From outside: the home page and its certificate, as visitors see them.
@@ -134,9 +192,9 @@ pipeline:
       name: connect
       params:
         config:
-          host: '{{ _env.DRUSH_SSH_HOST }}'
-          username: '{{ _env.DRUSH_SSH_USER }}'
-          privateKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+          host: '{{ site.sshHost }}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
           passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
       destination: connection
 
@@ -144,8 +202,8 @@ pipeline:
       name: status
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
       destination: siteStatus
       onError: continue
 
@@ -154,8 +212,8 @@ pipeline:
       label: Read the status report
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
         command: 'core:requirements'
         json: true
       destination: requirements
@@ -166,8 +224,8 @@ pipeline:
       label: Count the errors logged in the last 24 hours
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
         command: 'sql:query'
         args: '{= site.logQuery =}'
       destination: logCounts
@@ -178,8 +236,8 @@ pipeline:
       label: Read the latest errors
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
         severity: Error
         count: 3
       destination: latestErrors
@@ -190,8 +248,8 @@ pipeline:
       label: Read the queues
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
         command: 'queue:list'
         json: true
       destination: queues
@@ -202,8 +260,8 @@ pipeline:
       label: Read when cron last ran
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
         command: 'state:get'
         args:
           - system.cron_last
@@ -214,8 +272,8 @@ pipeline:
       name: maintenanceMode
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
         mode: status
       destination: maintenance
       onError: continue
@@ -272,7 +330,7 @@ pipeline:
           // Drush status: if this failed, Drush couldn't reach the site at all.
           const drushOk = Boolean(siteStatus && siteStatus['drupal-version']);
           if (!drushOk) {
-            add('critical', 'Drush couldn\'t read the site. Check the SSH settings and DRUSH_PROJECT_DIR, and run the workflow by hand to see the error.');
+            add('critical', 'Drush couldn\'t read the site. Check the SSH settings and the project folder, and run the workflow by hand to see the error.');
           } else {
             checks.drupalVersion = siteStatus['drupal-version'];
             checks.phpVersion = siteStatus['php-version'];

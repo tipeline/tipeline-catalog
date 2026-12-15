@@ -420,19 +420,24 @@ plugin's docs examples and every plugin step in every YAML against that action's
   plugins included, are unit-tested only. Expect fixes from their first real runs.
   README "Status" is the record of which ones have.
 - Not released yet: `drush` 1.0.3 (security check fixes: Composer 2.7 exit codes, sparse
-  advisory lists, pre-release versions read as Composer does, no duplicate advisories) and the
-  workflows `drupal-config-drift` and `drupal-security-updates` 1.0.0. Tested 2026-12-15
+  advisory lists, pre-release versions read as Composer does, no duplicate advisories; and
+  `download` into an existing folder, which failed under plugin permissions) and the
+  workflows `drupal-config-drift` and `drupal-security-updates` 1.0.0; 1.1.0 of the five
+  released Drupal workflows (site inputs; the backups keep the newest N). Tested 2026-12-15
   against a local copy of the maintainer's site, by Claude from the CLI and by the
   maintainer in the app, installed from the Local Hub.
 
 ## Open follow-ups
 
-- Drupal workflows take the site as inputs (site address, SSH host, user, key file,
+- Every Drupal workflow takes the site as inputs (site address, SSH host, user, key file,
   project folder), each falling back to its `DRUSH_*` value in `~/.tipeline/.env`, so one
-  workflow serves many sites and a future Drupal app can pass the site in. `drupal-config-drift`
-  and `drupal-security-updates` have them; give them to the five released Drupal workflows
-  with their next change (minor bump each). Key passphrases still come only from
-  `DRUSH_SSH_PASSPHRASE`; decide per-site secrets before the multi-site loop.
+  workflow serves many sites and a future Drupal app can pass the site in. Key passphrases
+  still come only from `DRUSH_SSH_PASSPHRASE`; decide per-site secrets before the multi-site
+  loop.
+- Plugins that save a file must create its folder only when it's missing: with
+  `"files": "workflow"` Core grants the file, not its folder, and Node refuses `mkdirSync`
+  (even recursive) on an existing folder outside the grant. Fixed in `drush` 1.0.3;
+  `google-drive`, `google-docs`, `onedrive`, `github` and `telegram` still do it.
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;

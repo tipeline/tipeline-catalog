@@ -1,11 +1,11 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Drupal: Files backup of a site (sites/default/files)'
 description: |
   Backs up a Drupal site's uploaded files (the public files folder, usually sites/default/files) as one .tar.gz archive, saved to a folder on this computer and optionally uploaded to Google Drive. Returns where the backup is, its size, the Drive link and a summary.
 
   How it works: Drush finds the files folder, tar packs it on the server (in ~/tipeline-backups, readable only by the SSH user), the archive is downloaded and deleted from the server. Generated files that Drupal rebuilds by itself (css, js, php and the image styles) are left out unless you turn that off. Private files are not included. Restore with "Drupal: Restore a backup". Meant to run by hand or on a schedule, e.g. every night.
 
-  Needs the Drush plugin (group drush) from the hub, Drush and tar on the site's server. In ~/.tipeline/.env set DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH (and DRUSH_SSH_PASSPHRASE if the key has one), DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/) and DRUSH_SITE_URI (the site's address, e.g. https://example.com). To upload to Google Drive, also the Google Drive plugin (group googledrive), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and optionally a global variable "googleDriveToken" (type OAuth Token) so you only sign in once.
+  Needs the Drush plugin (group drush) from the hub, Drush and tar on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To upload to Google Drive, also the Google Drive plugin (group googledrive), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and optionally a global variable "googleDriveToken" (type OAuth Token) so you only sign in once.
 author: Tipeline
 tags: [drupal, drush, backup, back-up, files, uploads, media, images, archive, tar, tarball, snapshot, copy, save, google-drive, drive, storage, nightly]
 
@@ -30,11 +30,48 @@ pipeline:
       description: After uploading to Google Drive, keep the backup on this computer too. Off = delete it once it's on Drive.
       value: true
       visibility: public
+    - type: number
+      name: keepLast
+      label: Keep the newest backups
+      description: After a good backup, keep this many of the site's files backups and delete the older ones, in the backup folder and in the Google Drive folder (there they go to the trash). Only backups this workflow made are touched (named <site>-files-<date>.tar.gz); before-restore backups and other files are left alone. 0 = keep them all.
+      value: 0
+      visibility: public
     - type: boolean
       name: skipGenerated
       label: Leave out generated files
       description: Leave out the css, js, php and styles folders, which Drupal rebuilds by itself. Off = back up everything.
       value: true
+      visibility: public
+
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10. Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
       visibility: public
 
     # Outputs
@@ -67,7 +104,16 @@ pipeline:
       visibility: public
       output: true
 
+    - type: array
+      name: deleted
+      label: Deleted older backups
+      description: 'The older backups deleted to keep the newest ones: where (this computer or Google Drive) and name. Empty when "Keep the newest backups" is 0.'
+      value: []
+      visibility: public
+      output: true
+
     # Working data
+    - { type: object, name: site, value: {}, visibility: private }
     - { type: object, name: plan, value: {}, visibility: private }
     - { type: sshConnection, name: connection, visibility: private }
     - { type: object, name: siteStatus, value: {}, visibility: private }
@@ -78,19 +124,66 @@ pipeline:
     - { type: oauthToken, name: googleToken, visibility: private }
     - { type: object, name: uploaded, value: {}, visibility: private }
     - { type: boolean, name: removedLocal, value: false, visibility: private }
+    - { type: array, name: localFiles, value: [], visibility: private }
+    - { type: array, name: localOld, value: [], visibility: private }
+    - { type: string, name: oldPath, value: '', visibility: private }
+    - { type: array, name: driveFiles, value: [], visibility: private }
+    - { type: array, name: driveOld, value: [], visibility: private }
+    - { type: object, name: oldDriveFile, value: {}, visibility: private }
     - { type: object, name: result, value: {}, visibility: private }
 
   actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          const sshHost = pick(input.sshHost, env.sshHost);
+          if (!sshHost) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshUser,
+            sshKeyPath: pick(input.sshKeyPath, env.sshKeyPath),
+            projectDir,
+          };
+        context:
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: site
+
     - group: script
       name: runScript
       label: Work out names and folders
       params:
         code: |
-          const url = String(siteUri || '').trim().replace(/\/+$/, '');
-          if (!/^https?:\/\//i.test(url)) {
-            throw new Error('Set DRUSH_SITE_URI in ~/.tipeline/.env to the site\'s address, e.g. https://example.com: the backup is named after it.');
-          }
-          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+          const { url, host } = site;
 
           // The plugins don't expand "~", so the folder is made absolute here.
           const homeDir = String(home || userProfile || '').replace(/[\\/]+$/, '');
@@ -109,7 +202,7 @@ pipeline:
           const name = host + '-files-' + stamp + '.tar.gz';
           return { url, host, dir, name, localPath: dir + '/' + name, remotePath: 'tipeline-backups/' + name, startedAt: d.toISOString() };
         context:
-          siteUri: '{{ _env.DRUSH_SITE_URI }}'
+          site: '{= site =}'
           folder: '{{ backupFolder }}'
           home: '{{ _env.HOME }}'
           userProfile: '{{ _env.USERPROFILE }}'
@@ -119,9 +212,9 @@ pipeline:
       name: connect
       params:
         config:
-          host: '{{ _env.DRUSH_SSH_HOST }}'
-          username: '{{ _env.DRUSH_SSH_USER }}'
-          privateKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+          host: '{{ site.sshHost }}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
           passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
       destination: connection
 
@@ -132,8 +225,8 @@ pipeline:
       label: Find the files folder
       params:
         connection: '{= connection =}'
-        projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
-        uri: '{{ _env.DRUSH_SITE_URI }}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
       destination: siteStatus
       onError: continue
 
@@ -144,7 +237,7 @@ pipeline:
         code: |
           const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
           if (!siteStatus || !siteStatus.root || !siteStatus.files) {
-            return { ok: false, error: 'Drush couldn\'t read the site, so nothing was backed up. Check the SSH settings and DRUSH_PROJECT_DIR; the "Find the files folder" step shows Drush\'s error.' };
+            return { ok: false, error: 'Drush couldn\'t read the site, so nothing was backed up. Check the SSH settings and the project folder; the "Find the files folder" step shows Drush\'s error.' };
           }
           // core:status gives the web root and the public files path, usually relative to it.
           const files = String(siteStatus.files);
@@ -320,6 +413,101 @@ pipeline:
                     name: removedLocal
                     value: true
 
+    # Only after a good backup: the checks above end the run otherwise.
+    - group: flow
+      name: ifConditional
+      label: Delete older backups
+      params:
+        firstOperand: '{= keepLast =}'
+        compareAs: number
+        operator: gt
+        secondOperand: 0
+        actions:
+          - group: folder
+            name: getFiles
+            label: List the backup folder
+            params:
+              src: '{{ plan.dir }}'
+            destination: localFiles
+            onError: continue
+          - group: script
+            name: runScript
+            label: Pick the older backups on this computer
+            params:
+              code: |
+                // Only this workflow's own backups of this site, newest first by the
+                // date in the name; the newest ones are kept.
+                const escaped = String(host).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const pattern = new RegExp('^' + escaped + '-files-\\d{4}-\\d{2}-\\d{2}-\\d{6}\\.tar\\.gz$');
+                const keep = Math.max(0, Math.floor(Number(keepLast) || 0));
+                const names = (Array.isArray(files) ? files : []).map(String).filter((n) => pattern.test(n)).sort().reverse();
+                return names.slice(keep).map((n) => dir + '/' + n);
+              context:
+                files: '{= localFiles =}'
+                host: '{{ plan.host }}'
+                dir: '{{ plan.dir }}'
+                keepLast: '{= keepLast =}'
+            destination: localOld
+          - group: flow
+            name: forEachLoop
+            label: Delete them
+            params:
+              iterable: '{= localOld =}'
+              currentItem: oldPath
+              actions:
+                - group: file
+                  name: remove
+                  params:
+                    src: '{{ oldPath }}'
+          - group: flow
+            name: ifConditional
+            label: On Google Drive too
+            params:
+              firstOperand: '{{ uploaded.id }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: googledrive
+                  name: listFiles
+                  label: List the Google Drive folder
+                  params:
+                    accessToken: '{{ googleToken.access_token }}'
+                    folderId: '{{ driveFolder }}'
+                    nameContains: '{{ plan.host }}-files-'
+                    type: files
+                    maxResults: 1000
+                  destination: driveFiles
+                - group: script
+                  name: runScript
+                  label: Pick the older backups on Google Drive
+                  params:
+                    code: |
+                      // Only this workflow's own backups of this site, newest first by the
+                      // date in the name; the newest ones are kept.
+                      const escaped = String(host).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                      const pattern = new RegExp('^' + escaped + '-files-\\d{4}-\\d{2}-\\d{2}-\\d{6}\\.tar\\.gz$');
+                      const keep = Math.max(0, Math.floor(Number(keepLast) || 0));
+                      const found = (Array.isArray(files) ? files : []).filter((f) => f && pattern.test(String(f.name)));
+                      found.sort((a, b) => String(b.name).localeCompare(String(a.name)));
+                      return found.slice(keep).map((f) => ({ id: f.id, name: f.name }));
+                    context:
+                      files: '{= driveFiles =}'
+                      host: '{{ plan.host }}'
+                      keepLast: '{= keepLast =}'
+                  destination: driveOld
+                - group: flow
+                  name: forEachLoop
+                  label: Move them to the trash
+                  params:
+                    iterable: '{= driveOld =}'
+                    currentItem: oldDriveFile
+                    actions:
+                      - group: googledrive
+                        name: deleteFile
+                        params:
+                          accessToken: '{{ googleToken.access_token }}'
+                          fileId: '{{ oldDriveFile.id }}'
+
     - group: script
       name: runScript
       label: Sum up
@@ -328,23 +516,36 @@ pipeline:
           const bytes = Number(backupFile.size) || 0;
           const size = bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' : bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1e3)) + ' KB';
           const seconds = Math.round((Date.now() - new Date(plan.startedAt)) / 1000);
+          const deleted = [
+            ...(Array.isArray(localOld) ? localOld : []).map((path) => ({ where: 'this computer', name: String(path).split(/[\\/]/).pop() })),
+            ...(Array.isArray(driveOld) ? driveOld : []).map((f) => ({ where: 'Google Drive', name: f.name })),
+          ];
+          const deletedLine = deleted.length
+            ? 'Deleted ' + deleted.length + ' older backup' + (deleted.length === 1 ? '' : 's') + ' to keep the newest ' + keepLast + ' (' +
+              ['this computer', 'Google Drive'].map((w) => [w, deleted.filter((d) => d.where === w).length]).filter(([, n]) => n).map(([w, n]) => n + ' on ' + w).join(', ') + ').'
+            : '';
           const where = [];
           if (!removedLocal) where.push('saved to ' + backupFile.path);
           if (uploaded && uploaded.webViewLink) where.push('uploaded to Google Drive: ' + uploaded.webViewLink);
           const lines = ['Backed up the files of **' + plan.host + '** (' + filesDir + '): ' + size + ' in ' + seconds + ' s, ' + where.join(' and ') + '.'];
           if (skipGenerated) lines.push('Left out the generated css, js, php and styles folders; Drupal rebuilds them.');
+          if (deletedLine) lines.push(deletedLine);
           if (changedWhileReading) lines.push('Some files changed while they were being packed (the site was in use); the rest of the backup is fine.');
           return {
             summary: lines.join('\n'),
             file: removedLocal ? '' : backupFile.path,
             size: bytes,
             driveLink: (uploaded && uploaded.webViewLink) || '',
+            deleted,
           };
         context:
           plan: '{= plan =}'
           backupFile: '{= backupFile =}'
           uploaded: '{= uploaded =}'
           removedLocal: '{= removedLocal =}'
+          localOld: '{= localOld =}'
+          driveOld: '{= driveOld =}'
+          keepLast: '{= keepLast =}'
           filesDir: '{{ prep.filesDir }}'
           skipGenerated: '{= skipGenerated =}'
           changedWhileReading: '{= packed.changedWhileReading =}'
@@ -370,3 +571,8 @@ pipeline:
       params:
         name: driveLink
         value: '{{ result.driveLink }}'
+    - group: variable
+      name: set
+      params:
+        name: deleted
+        value: '{= result.deleted =}'

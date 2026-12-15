@@ -221,6 +221,23 @@ function outputOf(result) {
 
 // Reads --format=json output. Drush prints nothing at all when there's
 // nothing to list ("No differences", "No database updates required").
+/**
+ * Creates the folder `file` goes in, when it's missing. Core's file grants
+ * ("files": "workflow") cover the file itself when its folder exists, and the
+ * folder when it doesn't; Node then refuses even stat or a recursive mkdir on
+ * an existing folder outside the grant. So "access denied" means it's there.
+ */
+function ensureFolderFor(file) {
+  const dir = path.dirname(file);
+  try {
+    if (fs.statSync(dir).isDirectory()) return;
+  } catch (error) {
+    if (error.code === 'ERR_ACCESS_DENIED') return;
+    if (error.code !== 'ENOENT') throw error;
+  }
+  fs.mkdirSync(dir, { recursive: true });
+}
+
 function parseJson(result, actionName) {
   const text = result.stdout.trim();
   if (!text) return undefined;
@@ -730,7 +747,7 @@ export default {
         if (fs.existsSync(localPath) && !overwrite) {
           throw new Error(`drush.download: ${localPath} already exists. Pick another "localPath" or turn on "overwrite".`);
         }
-        fs.mkdirSync(path.dirname(localPath), { recursive: true });
+        ensureFolderFor(localPath);
       }
 
       const target = localPath ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tipeline-drush-')), 'file');
