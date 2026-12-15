@@ -1,0 +1,368 @@
+version: 1.0.0
+name: 'Drupal: Security updates needed by a site'
+description: |
+  Checks a Drupal site's installed core and modules (from its composer.lock) against drupal.org's security advisories, and optionally its PHP libraries (Symfony, Guzzle, Twig, …) with composer audit. Returns whether the site is secure, the packages to update, each advisory with its risk and link, and a summary.
+
+  Meant to run on a schedule, say every morning (drupal.org publishes advisories on Wednesdays): when updates are needed it raises an alert in Tipeline (Needs you), critical for Critical and Highly critical advisories, which closes again on the first run that finds none, and it can email the summary too. It only reads; it doesn't update anything. Update with composer update drupal/<project> --with-all-dependencies ("drupal/core-*" for core), then drush updatedb.
+
+  Needs the Drush plugin (group drush) from the hub, and on the site's server Drush and the project's composer.lock (and Composer, to check PHP libraries). The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/ and composer.lock). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+author: Tipeline
+tags: [drupal, drush, security, updates, advisories, sa-core, sa-contrib, vulnerabilities, cve, composer, audit, patches, modules, core, outdated, monitoring, report, alert, weekly]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: boolean
+      name: includePhpLibraries
+      label: Check PHP libraries too
+      description: Also check the PHP libraries (Symfony, Guzzle, Twig, …) with composer audit. Needs Composer on the server. Off = Drupal core and modules only.
+      value: false
+      visibility: public
+    - type: string
+      name: emailTo
+      label: Email to
+      description: Email address to send the summary to when updates are needed. Empty = no email, only the alert and the results.
+      value: ''
+      visibility: public
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10. Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with vendor/ and composer.lock), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: Whether the site is secure, and each package to update with its advisories, in a few lines of Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: boolean
+      name: secure
+      label: Secure
+      description: True when no installed package has a security advisory.
+      value: false
+      visibility: public
+      output: true
+    - type: string
+      name: risk
+      label: Risk
+      description: 'One of: none, low, high. High when an advisory is Critical or Highly critical (or critical/high for PHP libraries).'
+      value: ''
+      visibility: public
+      output: true
+    - type: array
+      name: packages
+      label: Packages to update
+      description: 'One item per package with advisories: name (e.g. drupal/core), version installed, advisories (how many) and risk (the worst advisory''s).'
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: advisories
+      label: Advisories
+      description: 'Every advisory that applies: name, version, title, severity, affectedVersions, cve, link, advisoryId.'
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: site, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: security, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          const sshHost = pick(input.sshHost, env.sshHost);
+          if (!sshHost) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshUser,
+            sshKeyPath: pick(input.sshKeyPath, env.sshKeyPath),
+            projectDir,
+            alertKey: 'drupal-security-' + host,
+          };
+        context:
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+      destination: site
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ site.sshHost }}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    # Two steps, because scope is an enum: a typed field takes a literal or a
+    # plain variable, not a choice made in a template. Each carries on when it
+    # fails, so the connection is closed first; Sum up ends the run with the reason.
+    - group: flow
+      name: ifConditional
+      label: PHP libraries too
+      params:
+        firstOperand: '{= includePhpLibraries =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: drush
+            name: securityCheck
+            label: Check core, modules and PHP libraries
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+              scope: all
+            destination: security
+            onError: continue
+    - group: flow
+      name: elseConditional
+      label: Drupal only
+      params:
+        actions:
+          - group: drush
+            name: securityCheck
+            label: Check core and modules
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+              scope: drupal
+            destination: security
+            onError: continue
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          // A failed step leaves no result.
+          if (!security || typeof security.secure !== 'boolean') {
+            throw new Error('Couldn\'t check ' + site.host + ' for security updates. Check the SSH settings and the project folder (it needs composer.lock' + (phpToo ? ', and Composer for the PHP libraries' : '') + '); the check step shows the error.');
+          }
+
+          // Drupal's risk levels, and composer audit's severities, worst first.
+          const LEVELS = ['highly critical', 'critical', 'high', 'moderately critical', 'medium', 'moderate', 'less critical', 'low', 'not critical'];
+          const HIGH = ['highly critical', 'critical', 'high'];
+          const rank = (s) => {
+            const i = LEVELS.indexOf(String(s ?? '').toLowerCase());
+            return i === -1 ? LEVELS.length : i;
+          };
+          const worst = (list) => list.reduce((w, a) => (rank(a.severity) < rank(w) ? a.severity : w), undefined);
+
+          const advisories = (Array.isArray(security.updates) ? security.updates : [])
+            .slice()
+            .sort((a, b) => rank(a.severity) - rank(b.severity) || String(a.name).localeCompare(String(b.name)));
+          const packages = (Array.isArray(security.packages) ? security.packages : [])
+            .map((p) => {
+              const own = advisories.filter((a) => a.name === p.name);
+              const risk = worst(own);
+              return { name: p.name, version: p.version, advisories: p.advisories, ...(risk ? { risk } : {}) };
+            })
+            .sort((a, b) => rank(a.risk) - rank(b.risk) || String(a.name).localeCompare(String(b.name)));
+          const unchecked = Array.isArray(security.unchecked) ? security.unchecked : [];
+
+          const secure = security.secure;
+          const high = advisories.some((a) => HIGH.includes(String(a.severity ?? '').toLowerCase()));
+          const risk = secure ? 'none' : high ? 'high' : 'low';
+          const headline = secure
+            ? 'no security updates needed'
+            : packages.length + ' package' + (packages.length === 1 ? '' : 's') + ' need' + (packages.length === 1 ? 's' : '') + ' a security update' + (high ? ', critical' : '');
+
+          // Worst advisories first, a few per package: core can have twenty.
+          const PER_PACKAGE = 5;
+          const lines = ['**' + site.host + ': ' + headline + '**'];
+          for (const p of packages) {
+            lines.push('', '- ' + (HIGH.includes(String(p.risk ?? '').toLowerCase()) ? '🔴 ' : '🟠 ') + '**' + p.name + '** ' + (p.version ?? '') + (p.risk ? ' (' + p.risk + ')' : ''));
+            const own = advisories.filter((a) => a.name === p.name);
+            for (const a of own.slice(0, PER_PACKAGE)) {
+              lines.push('  - [' + a.title + '](' + a.link + ')' + (a.cve ? ' ' + a.cve : ''));
+            }
+            if (own.length > PER_PACKAGE) lines.push('  - … and ' + (own.length - PER_PACKAGE) + ' more (see Advisories).');
+          }
+          if (unchecked.length) {
+            lines.push('', 'Not checked (development versions): ' + unchecked.map((u) => u.name + ' ' + u.version).join(', ') + '.');
+          }
+          if (!secure) {
+            // Core comes as several packages (core-recommended, …): update them together.
+            const names = packages.map((p) => (p.name === 'drupal/core' ? '"drupal/core-*"' : p.name));
+            lines.push('', 'Update with: composer update ' + names.join(' ') + ' --with-all-dependencies, then drush updatedb.');
+          }
+          lines.push('', 'Checked: Drupal core and modules' + (phpToo ? ', and PHP libraries.' : ' (not the PHP libraries).'));
+
+          return {
+            secure,
+            risk,
+            packages,
+            advisories,
+            summary: lines.join('\n'),
+            title: site.host + ': ' + headline,
+            subject: (high ? '[Critical] ' : '[Security] ') + site.host + ': ' + headline,
+          };
+        context:
+          site: '{= site =}'
+          security: '{= security =}'
+          phpToo: '{= includePhpLibraries =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: secure
+        value: '{= result.secure =}'
+    - group: variable
+      name: set
+      params:
+        name: risk
+        value: '{{ result.risk }}'
+    - group: variable
+      name: set
+      params:
+        name: packages
+        value: '{= result.packages =}'
+    - group: variable
+      name: set
+      params:
+        name: advisories
+        value: '{= result.advisories =}'
+
+    # One open alert per site: raised again it counts up, and a secure run closes it.
+    - group: flow
+      name: ifConditional
+      label: Critical updates
+      params:
+        firstOperand: '{{ risk }}'
+        compareAs: string
+        operator: eq
+        secondOperand: high
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: critical
+              key: '{{ site.alertKey }}'
+    - group: flow
+      name: elseIfConditional
+      label: Other updates
+      params:
+        firstOperand: '{{ risk }}'
+        compareAs: string
+        operator: eq
+        secondOperand: low
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: warning
+              key: '{{ site.alertKey }}'
+    - group: flow
+      name: elseConditional
+      label: Secure
+      params:
+        actions:
+          - group: alert
+            name: resolve
+            params:
+              key: '{{ site.alertKey }}'
+
+    - group: flow
+      name: ifConditional
+      label: Email the summary
+      params:
+        firstOperand: '{= secure =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: flow
+            name: ifConditional
+            params:
+              firstOperand: '{{ emailTo }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: email
+                  name: send
+                  params:
+                    host: '{{ _env.SMTP_HOST }}'
+                    port: '{{ _env.SMTP_PORT }}'
+                    user: '{{ _env.SMTP_USER }}'
+                    pass: '{{ _env.SMTP_PASS }}'
+                    from: '{{ _env.SMTP_FROM }}'
+                    to: '{{ emailTo }}'
+                    subject: '{{ result.subject }}'
+                    text: '{{ summary }}'

@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mockFetch, tempDir } from '../../../scripts/test-helpers.mjs';
 import plugin from '../index.mjs';
 
@@ -163,6 +165,8 @@ test('securityCheck matches composer.lock against drupal.org advisories', async 
   assert.deepEqual(result.packages, [
     { name: 'drupal/core', version: '11.3.5', advisories: 1 },
     { name: 'drupal/leaflet', version: '10.4.4', advisories: 1 },
+    // 6.3.0-beta7 is ">=6.3.0" the way Composer reads it (from 6.3.0-dev on).
+    { name: 'drupal/webform', version: '6.3.0-beta7', advisories: 1 },
   ]);
   assert.deepEqual(result.updates[0], {
     name: 'drupal/core',
@@ -178,6 +182,50 @@ test('securityCheck matches composer.lock against drupal.org advisories', async 
   assert.equal(result.updates[1].severity, 'Moderately critical');
   // A dev branch can't be compared, so it's listed rather than guessed.
   assert.deepEqual(result.unchecked, [{ name: 'drupal/views_bootstrap', version: '5.x-dev' }]);
+});
+
+test('securityCheck reads constraints the way Composer does around pre-releases', async (t) => {
+  const lock = JSON.stringify({
+    packages: [
+      { name: 'drupal/a', version: '6.3.2-beta1' }, // "<6.3.2" = before 6.3.2-dev: not affected
+      { name: 'drupal/b', version: '2.0.0-rc1' }, // "^2.0" starts at 2.0.0-dev: affected
+      { name: 'drupal/c', version: '1.5.0-beta2' }, // "<=1.5.0" is plain: affected
+      { name: 'drupal/d', version: '3.1.0-alpha1' }, // ">=3.1.0-beta1" is explicit: not affected
+    ],
+  });
+  const fetchMock = mockFetch(() => ({
+    json: {
+      advisories: {
+        'drupal/a': [advisory('drupal/a', '<6.3.2', 'SA-CONTRIB-2026-001')],
+        'drupal/b': [advisory('drupal/b', '^2.0', 'SA-CONTRIB-2026-002')],
+        'drupal/c': [advisory('drupal/c', '<=1.5.0', 'SA-CONTRIB-2026-003')],
+        'drupal/d': [advisory('drupal/d', '>=3.1.0-beta1 <3.1.2', 'SA-CONTRIB-2026-004')],
+      },
+    },
+  }));
+  t.after(() => fetchMock.restore());
+  const result = await actions.securityCheck(remote(fakeConnection(() => ({ stdout: lock }))));
+  assert.deepEqual(result.packages.map((p) => p.name), ['drupal/b', 'drupal/c']);
+});
+
+test('securityCheck: composer audit\'s copies of drupal.org advisories are left out', async (t) => {
+  const original = DRUPAL_ADVISORIES['drupal/leaflet'][0];
+  const audit = {
+    advisories: {
+      'drupal/leaflet': [
+        // Same advisory under Packagist's id: same link.
+        { ...original, advisoryId: 'PKSA-aaaa-bbbb-cccc' },
+        // Same CVE, other link.
+        { ...original, advisoryId: 'PKSA-dddd-eeee-ffff', link: 'https://example.com/x', cve: 'CVE-2026-9' },
+      ],
+    },
+  };
+  // drupal.org's copy knows the CVE, so the second one is a duplicate too.
+  const fetchMock = mockFetch(() => ({ json: { advisories: { 'drupal/leaflet': [{ ...original, cve: 'CVE-2026-9' }] } } }));
+  t.after(() => fetchMock.restore());
+  const connection = fakeConnection((cmd) => (cmd.startsWith('cat ') ? { stdout: LOCK } : { code: 1, stdout: JSON.stringify(audit) }));
+  const result = await actions.securityCheck(remote(connection, { scope: 'all' }));
+  assert.deepEqual(result.updates.map((u) => u.advisoryId), ['SA-CONTRIB-2026-204']);
 });
 
 test('securityCheck: clean site reads a local lock, scope all adds composer audit, needs projectDir', async (t) => {
@@ -201,6 +249,15 @@ test('securityCheck: clean site reads a local lock, scope all adds composer audi
   assert.deepEqual(result.updates, [
     { name: 'symfony/yaml', version: 'v7.4.8', title: 'YAML ReDoS', severity: 'low', affectedVersions: '<7.4.12', cve: 'CVE-2026-1', link: 'https://symfony.com/cve-2026-1', advisoryId: 'PKSA-1' },
   ]);
+
+  // Composer 2.7 exits with the number of advisories, and may key a package's
+  // list by index ({"1": {…}}); both still count.
+  const sparse = { advisories: { 'symfony/yaml': { 1: audit.advisories['symfony/yaml'][0] } } };
+  const old = fakeConnection((cmd) => (cmd.startsWith('cat ') ? { stdout: LOCK } : { code: 23, stdout: JSON.stringify(sparse) }));
+  assert.deepEqual((await actions.securityCheck(remote(old, { scope: 'all' }))).updates, result.updates);
+  // A real failure (no report) still throws, with Composer's message.
+  const broken = fakeConnection((cmd) => (cmd.startsWith('cat ') ? { stdout: LOCK } : { code: 127, stderr: 'sh: composer: not found' }));
+  await assert.rejects(actions.securityCheck(remote(broken, { scope: 'all' })), /Composer error: .*exited with code 127 - sh: composer: not found/);
 
   await assert.rejects(actions.securityCheck({ connection, alias: '@prod' }), /"projectDir" param is required/);
   await assert.rejects(actions.securityCheck(remote(connection, { scope: 'php' })), /drupal or all/);
@@ -240,6 +297,32 @@ test('sqlDump resolves the file against the project folder and reads where Drush
   const autoResult = await actions.sqlDump(remote(auto, { gzip: 'false', skipCacheTables: false }));
   assert.match(auto.commands[0], /sql:dump --result-file=auto --no-ansi$/);
   assert.equal(autoResult.path, '/home/u/drush-backups/db/20261121/db.sql.gz');
+});
+
+// Core runs the plugin under Node's permission model and, with "files":
+// "workflow", grants the file when its folder exists (and the folder when it
+// doesn't). Downloading must work both ways, run after run.
+test('download works under Core\'s file grants, into an existing folder and a new one', () => {
+  const pluginDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const dir = fs.realpathSync(tempDir());
+  fs.mkdirSync(path.join(dir, 'backups'));
+  const run = (file, grant) => {
+    const script = `
+      import fs from 'node:fs';
+      const { default: plugin } = await import(${JSON.stringify(path.join(pluginDir, 'index.mjs'))});
+      const connection = { getFile: async (local) => fs.writeFileSync(local, 'dump-bytes'), execCommand: async () => ({ code: 0 }) };
+      const result = await plugin.actions.download({ connection, remotePath: '/tmp/site.sql.gz', localPath: ${JSON.stringify(file)} }, {});
+      console.log(result.size);`;
+    const flags = ['--permission', `--allow-fs-read=${pluginDir}`, ...grant.flatMap((g) => [`--allow-fs-read=${g}`, `--allow-fs-write=${g}`])];
+    return execFileSync(process.execPath, [...flags, '--input-type=module', '-e', script], { encoding: 'utf8' }).trim();
+  };
+  // Existing folder: only the file is granted.
+  const existing = path.join(dir, 'backups', 'site-1.sql.gz');
+  assert.equal(run(existing, [existing]), '10');
+  // Missing folder: the first missing folder is granted, as Core does.
+  const fresh = path.join(dir, 'new', 'deeper', 'site-2.sql.gz');
+  assert.equal(run(fresh, [path.join(dir, 'new'), path.join(dir, 'new') + '/*']), '10');
+  assert.ok(fs.existsSync(fresh));
 });
 
 test('download saves into a folder, refuses to overwrite, and can delete the remote file', async () => {

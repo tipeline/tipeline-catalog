@@ -1,0 +1,9 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-12-15
+    notes: >-
+      First release. Checks whether a Drupal site's live configuration still matches the
+      exported configuration in its code, and lists every difference: changed on the site, only
+      in the database, or only in the code, with what to do about it. Raises an alert in
+      Tipeline when there is drift, which closes on the next clean run, and can email the
+      summary. Needs the Drush plugin.
