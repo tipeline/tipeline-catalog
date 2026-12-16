@@ -313,7 +313,8 @@ test('download works under Core\'s file grants, into an existing folder and a ne
       const connection = { getFile: async (local) => fs.writeFileSync(local, 'dump-bytes'), execCommand: async () => ({ code: 0 }) };
       const result = await plugin.actions.download({ connection, remotePath: '/tmp/site.sql.gz', localPath: ${JSON.stringify(file)} }, {});
       console.log(result.size);`;
-    const flags = ['--permission', `--allow-fs-read=${pluginDir}`, ...grant.flatMap((g) => [`--allow-fs-read=${g}`, `--allow-fs-write=${g}`])];
+    // Read on the file only; write on what the grant names (Core's PluginHosts.ts).
+    const flags = ['--permission', `--allow-fs-read=${pluginDir}`, `--allow-fs-read=${file}`, ...grant.map((g) => `--allow-fs-write=${g}`)];
     return execFileSync(process.execPath, [...flags, '--input-type=module', '-e', script], { encoding: 'utf8' }).trim();
   };
   // Existing folder: only the file is granted.

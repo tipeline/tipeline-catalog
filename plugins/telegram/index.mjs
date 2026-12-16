@@ -69,6 +69,17 @@ const PHOTO_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.webm', '.gif'];
 const AUDIO_EXTENSIONS = ['.mp3', '.m4a', '.ogg'];
 
+// Tipeline grants a plugin the file a step names, not its folder: write access starts at
+// the first folder that has to be created, and Node refuses mkdirSync (even recursive) on
+// an existing folder outside the grant. So a refusal means the folder is already there.
+function ensureFolderFor(file) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  } catch (error) {
+    if (error.code !== 'ERR_ACCESS_DENIED') throw error;
+  }
+}
+
 function requireParam(params, name, actionName) {
   const value = params?.[name];
   if (value === undefined || value === null || value === '') {
@@ -382,7 +393,7 @@ export default {
   description:
     'Sends Telegram messages, photos, videos, audio, GIFs, stickers, albums and locations from a bot; edits, pins and deletes them; reads what people send it, answers button presses, downloads files, and manages groups.',
   author: 'Tipeline',
-  version: '1.1.1',
+  version: '1.1.2',
   image: 'image.png',
 
   actions: {
@@ -640,7 +651,7 @@ export default {
       if (fs.existsSync(target) && !isTrue(params?.overwrite)) {
         throw new Error(`telegram.getFile: ${target} already exists; pick another path or turn on "Overwrite"`);
       }
-      fs.mkdirSync(path.dirname(target), { recursive: true });
+      ensureFolderFor(target);
       fs.writeFileSync(target, buffer);
       return { ...result, path: target };
     },

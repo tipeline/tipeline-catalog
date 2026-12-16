@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.0.2
+    date: 2026-12-15
+    notes: >-
+      exportDocument saves into a folder that already exists again. Under plugin permissions (Tipeline 0.3.0 and later) it failed with "Access to this API has been restricted" whenever the folder was already there.
   - version: 1.0.1
     date: 2026-12-09
     notes: >-

@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.1
 name: 'Drupal: One-time login link for a user, sent by email'
 description: |
   Makes a one-time login link for the Drupal user with a given email address and emails it to that address, so it never shows up in a chat, a ticket or the run's results. Returns the account's user name and a summary; the link itself stays hidden.
@@ -83,6 +83,9 @@ pipeline:
         code: |
           const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
           const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
 
           const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
           if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
@@ -101,7 +104,7 @@ pipeline:
             host,
             sshHost,
             sshUser,
-            sshKeyPath: pick(input.sshKeyPath, env.sshKeyPath),
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
             projectDir,
           };
         context:
@@ -117,6 +120,8 @@ pipeline:
             sshUser: '{{ _env.DRUSH_SSH_USER }}'
             sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
             projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
       destination: site
 
     - group: ssh

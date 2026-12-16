@@ -1,6 +1,8 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mockFetch } from '../../../scripts/test-helpers.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mockFetch, pluginDirOf, runUnderFileGrants, tempDir } from '../../../scripts/test-helpers.mjs';
 import plugin from '../index.mjs';
 
 const { actions } = plugin;
@@ -423,4 +425,24 @@ test('inviteToOrganization explains "already a part of this organization"', asyn
     actions.inviteToOrganization({ token, org: 'acme', invitee: 'ana@example.com' }),
     /already a part of this organization\)\. "ana@example\.com" is, or belongs to a GitHub account that is, already in acme/
   );
+});
+
+// Tipeline runs the plugin with access to the files a step names, not their folders.
+// Saving must work run after run into a folder that exists, and into a new one.
+test('getFile saves under Tipeline\'s file permissions, into an existing folder and a new one', () => {
+  const dir = fs.realpathSync(tempDir());
+  const save = (file) =>
+    runUnderFileGrants({
+      pluginDir: pluginDirOf(import.meta.url),
+      action: 'getFile',
+      params: { token: 'ghp_test', repo: 'acme/web', path: 'README.md', saveTo: file },
+      files: [file],
+      reply: () => ({ json: { type: 'file', path: 'README.md', name: 'README.md', sha: 's1', size: 4, content: Buffer.from('Hola').toString('base64') } }),
+    });
+
+  for (const file of [path.join(dir, 'readme.md'), path.join(dir, 'new', 'deeper', 'readme.md')]) {
+    const saved = save(file);
+    assert.equal(saved.savedTo, file);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'Hola');
+  }
 });

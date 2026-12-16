@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mockFetch, tempDir } from '../../../scripts/test-helpers.mjs';
+import { mockFetch, pluginDirOf, runUnderFileGrants, tempDir } from '../../../scripts/test-helpers.mjs';
 import plugin from '../index.mjs';
 
 const { actions } = plugin;
@@ -384,4 +384,24 @@ test('getUpdates exposes file ids for videos, voice notes and stickers', async (
       [undefined, undefined, 's'],
     ]
   );
+});
+
+// Tipeline runs the plugin with access to the files a step names, not their folders.
+// Saving must work run after run into a folder that exists, and into a new one.
+test('getFile saves under Tipeline\'s file permissions, into an existing folder and a new one', () => {
+  const dir = fs.realpathSync(tempDir());
+  const save = (file) =>
+    runUnderFileGrants({
+      pluginDir: pluginDirOf(import.meta.url),
+      action: 'getFile',
+      params: { botToken: '123:ABC', fileId: 'F', path: file },
+      files: [file],
+      reply: (url) => (url.pathname.startsWith('/file/') ? { body: 'hello' } : { json: { ok: true, result: { file_id: 'F', file_path: 'documents/file_3.txt', file_size: 5 } } }),
+    });
+
+  for (const file of [path.join(dir, 'note.txt'), path.join(dir, 'new', 'deeper', 'note.txt')]) {
+    const saved = save(file);
+    assert.equal(saved.path, file);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'hello');
+  }
 });
