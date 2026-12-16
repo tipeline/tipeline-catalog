@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.0.4
+    date: 2026-12-15
+    notes: >-
+      Saves a download into a folder that doesn't exist yet again: 1.0.3 fixed downloads into an existing folder but, under plugin permissions, stopped creating a missing one, so the first backup into a new folder failed.
   - version: 1.0.3
     date: 2026-12-15
     notes: >-

@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.1
 name: 'Drupal: Files backup of a site (sites/default/files)'
 description: |
   Backs up a Drupal site's uploaded files (the public files folder, usually sites/default/files) as one .tar.gz archive, saved to a folder on this computer and optionally uploaded to Google Drive. Returns where the backup is, its size, the Drive link and a summary.
@@ -142,6 +142,9 @@ pipeline:
         code: |
           const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
           const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
 
           const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
           if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
@@ -160,7 +163,7 @@ pipeline:
             host,
             sshHost,
             sshUser,
-            sshKeyPath: pick(input.sshKeyPath, env.sshKeyPath),
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
             projectDir,
           };
         context:
@@ -176,6 +179,8 @@ pipeline:
             sshUser: '{{ _env.DRUSH_SSH_USER }}'
             sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
             projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
       destination: site
 
     - group: script

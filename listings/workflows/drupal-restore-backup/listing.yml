@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.1.2
+    date: 2026-12-15
+    notes: >-
+      Takes the site as inputs (address, SSH host and user, key file, project folder), each falling back to its DRUSH_* value in ~/.tipeline/.env, so one workflow serves many sites. The SSH key file can be given as ~/.ssh/…. The time in the summary counts from the approval, not from the start, so it no longer includes the wait for someone to approve. Needs Drush 1.0.4 to save the before-restore backup.
   - version: 1.0.0
     date: 2026-11-25
     notes: >-

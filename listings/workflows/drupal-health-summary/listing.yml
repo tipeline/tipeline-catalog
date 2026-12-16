@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.1.2
+    date: 2026-12-15
+    notes: >-
+      Takes the site as inputs (address, SSH host and user, key file, project folder), each falling back to its DRUSH_* value in ~/.tipeline/.env, so one workflow serves many sites. The SSH key file can be given as ~/.ssh/…. Errors logged in the last 24 hours are counted on more sites: on some, the MySQL client refused the query Drush ran, and the summary wrongly said the Database Logging module was missing.
   - version: 1.0.0
     date: 2026-11-24
     notes: >-

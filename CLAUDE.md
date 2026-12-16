@@ -425,10 +425,14 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `download` into an existing folder, which failed under plugin permissions. Tested against a
   local copy of the maintainer's site by Claude from the CLI and by the maintainer in the app,
   installed from the Local Hub (database backup: three runs with Google Drive retention).
-- **Held back, not yet tested in the app:** 1.1.0 of `drupal-restore-backup`,
-  `drupal-files-backup`, `drupal-health-summary` and `drupal-login-link` (site inputs; files
-  backup keeps the newest N). They're on `hub-release.json` at their old versions on the hub,
-  so **don't run a full `publish:hub`** until they're tested; publish by name until then.
+- **Tested 2026-12-15, ready to release** (not on hub.tipeline.com yet): `drupal-restore-backup` and
+  `drupal-health-summary` 1.1.2, `drupal-files-backup` and `drupal-login-link` 1.1.1 (site inputs,
+  "~" key paths; files backup keeps the newest N), `drupal-database-backup` 1.1.1,
+  `drupal-config-drift` and `drupal-security-updates` 1.0.1, and the folder fix in `drush` 1.0.4,
+  `google-drive`/`google-docs` 1.0.2, `github` 1.1.1, `telegram` 1.1.2 (`onedrive` 1.0.2 has it too but isn't released; only drush ran
+  for real; the other five are unit-tested). The maintainer ran every Drupal workflow in the app against
+  the Docker dev site, installed from the Local Hub. Until they're released, publish by name, not a full
+  `publish:hub`.
 
 ## Open follow-ups
 
@@ -437,10 +441,14 @@ plugin's docs examples and every plugin step in every YAML against that action's
   workflow serves many sites and a future Drupal app can pass the site in. Key passphrases
   still come only from `DRUSH_SSH_PASSPHRASE`; decide per-site secrets before the multi-site
   loop.
-- Plugins that save a file must create its folder only when it's missing: with
-  `"files": "workflow"` Core grants the file, not its folder, and Node refuses `mkdirSync`
-  (even recursive) on an existing folder outside the grant. Fixed in `drush` 1.0.3;
-  `google-drive`, `google-docs`, `onedrive`, `github` and `telegram` still do it.
+- Plugins that save a file create its folder with an `ensureFolderFor` helper: with
+  `"files": "workflow"` Core grants read on the file only and write from the first missing
+  folder, so Node refuses `mkdirSync` (even recursive) on an existing folder, and `stat` on a
+  missing one. The helper tries `mkdirSync` and takes `ERR_ACCESS_DENIED` as "already there".
+  Test it with `runUnderFileGrants` from `scripts/test-helpers.mjs`, which runs an action
+  under Core's grants. In `drush` 1.0.4, `google-drive` and `google-docs` 1.0.2, `onedrive`
+  1.0.2, `github` 1.1.1 and `telegram` 1.1.2 (drush 1.0.3 fixed existing folders but broke
+  new ones).
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;

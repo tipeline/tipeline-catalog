@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.0.1
+    date: 2026-12-15
+    notes: >-
+      The SSH key file can be given as ~/.ssh/… (in the input or DRUSH_SSH_KEY_PATH), as the input's help suggests; it used to fail with "config.privateKeyPath does not exist".
   - version: 1.0.0
     date: 2026-12-15
     notes: >-

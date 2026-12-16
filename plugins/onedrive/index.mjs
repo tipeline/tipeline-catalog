@@ -41,6 +41,17 @@ const MIME_TYPES = {
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 
+// Tipeline grants a plugin the file a step names, not its folder: write access starts at
+// the first folder that has to be created, and Node refuses mkdirSync (even recursive) on
+// an existing folder outside the grant. So a refusal means the folder is already there.
+function ensureFolderFor(file) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  } catch (error) {
+    if (error.code !== 'ERR_ACCESS_DENIED') throw error;
+  }
+}
+
 function requireParam(params, name, actionName) {
   const value = params?.[name];
   if (value === undefined || value === null || value === '') {
@@ -184,7 +195,7 @@ export default {
   name: 'OneDrive',
   description: 'Lists, uploads, downloads (or converts to PDF), moves, copies, renames, shares and deletes OneDrive files and folders.',
   author: 'Tipeline',
-  version: '1.0.1',
+  version: '1.0.2',
   image: 'image.png',
 
   actions: {
@@ -285,7 +296,7 @@ export default {
       if (fs.existsSync(outputPath) && fs.lstatSync(outputPath).isDirectory()) {
         outputPath = path.join(outputPath, filename.replace(/[\\/:*?"<>|]/g, '_'));
       }
-      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      ensureFolderFor(outputPath);
       await fs.promises.writeFile(outputPath, buffer);
       return outputPath;
     },

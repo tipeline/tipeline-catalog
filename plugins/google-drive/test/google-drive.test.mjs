@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mockFetch, tempDir } from '../../../scripts/test-helpers.mjs';
+import { mockFetch, pluginDirOf, runUnderFileGrants, tempDir } from '../../../scripts/test-helpers.mjs';
 import plugin from '../index.mjs';
 
 const { actions } = plugin;
@@ -144,4 +144,24 @@ test('deleteFile trashes by default and deletes only when asked', async () => {
   assert.equal(fetchMock.calls[0].method, 'PATCH');
   assert.deepEqual(await actions.deleteFile({ accessToken: token, fileId: 'f', permanent: true }), { id: 'f', deleted: true });
   assert.equal(fetchMock.calls[1].method, 'DELETE');
+});
+
+// Tipeline runs the plugin with access to the files a step names, not their folders.
+// Saving must work run after run into a folder that exists, and into a new one.
+test('downloadFile saves under Tipeline\'s file permissions, into an existing folder and a new one', () => {
+  const dir = fs.realpathSync(tempDir());
+  const save = (file) =>
+    runUnderFileGrants({
+      pluginDir: pluginDirOf(import.meta.url),
+      action: 'downloadFile',
+      params: { accessToken: 'ya29.test', fileId: 'd1', format: 'docx', path: file },
+      files: [file],
+      reply: (url) => (url.pathname.endsWith('/export') ? { body: 'DOCX BYTES' } : { json: { id: 'd1', name: 'Report', mimeType: 'application/vnd.google-apps.document' } }),
+    });
+
+  for (const file of [path.join(dir, 'report.docx'), path.join(dir, 'new', 'deeper', 'report.docx')]) {
+    const saved = save(file);
+    assert.equal(saved, file);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'DOCX BYTES');
+  }
 });
