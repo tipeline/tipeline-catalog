@@ -33,6 +33,17 @@ import path from 'node:path';
 const API_URL = 'https://api.github.com';
 const API_VERSION = '2026-03-10';
 
+// Tipeline grants a plugin the file a step names, not its folder: write access starts at
+// the first folder that has to be created, and Node refuses mkdirSync (even recursive) on
+// an existing folder outside the grant. So a refusal means the folder is already there.
+function ensureFolderFor(file) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  } catch (error) {
+    if (error.code !== 'ERR_ACCESS_DENIED') throw error;
+  }
+}
+
 function requireParam(params, name, actionName) {
   const value = params?.[name];
   if (value === undefined || value === null || value === '') {
@@ -403,7 +414,7 @@ export default {
   description:
     'Works with GitHub issues and comments, pull requests and reviews, branches, files, repositories, releases, organization invitations and Actions workflows.',
   author: 'Tipeline',
-  version: '1.1.0',
+  version: '1.1.1',
   image: 'image.png',
 
   actions: {
@@ -732,7 +743,7 @@ export default {
       if (params?.saveTo) {
         let outputPath = resolvePath(params.saveTo, task);
         if (fs.existsSync(outputPath) && fs.lstatSync(outputPath).isDirectory()) outputPath = path.join(outputPath, meta.name);
-        fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+        ensureFolderFor(outputPath);
         await fs.promises.writeFile(outputPath, buffer);
         return { ...info, savedTo: outputPath };
       }

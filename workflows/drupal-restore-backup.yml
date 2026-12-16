@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.2
 name: 'Drupal: Restore a backup of a site (database or files)'
 description: |
   Restores a Drupal site from a backup, after someone approves it: a database dump (.sql or .sql.gz) replaces the database, a files archive (.tar.gz) puts back the public files folder. Before changing anything it makes a fresh backup of what's there now, so the restore can be undone. Returns what was restored, where that fresh backup is, and a summary.
@@ -118,6 +118,9 @@ pipeline:
         code: |
           const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
           const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
 
           const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
           if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
@@ -136,7 +139,7 @@ pipeline:
             host,
             sshHost,
             sshUser,
-            sshKeyPath: pick(input.sshKeyPath, env.sshKeyPath),
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
             projectDir,
           };
         context:
@@ -152,6 +155,8 @@ pipeline:
             sshUser: '{{ _env.DRUSH_SSH_USER }}'
             sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
             projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
       destination: site
 
     - group: script
@@ -673,7 +678,9 @@ pipeline:
             }
           }
           const cacheOk = Boolean(rebuilt && rebuilt.ok);
-          const seconds = Math.round((Date.now() - new Date(plan.startedAt)) / 1000);
+          // Timed from the approval when there is one, not from the start: the wait isn't the restore.
+          const began = new Date((decision && decision.decidedAt) || plan.startedAt);
+          const seconds = Math.max(0, Math.round((Date.now() - began) / 1000));
           const what = job.kind === 'database' ? 'the database' : 'the files';
           const lines = ok
             ? [

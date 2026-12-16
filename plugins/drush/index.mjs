@@ -227,15 +227,15 @@ function outputOf(result) {
  * folder when it doesn't; Node then refuses even stat or a recursive mkdir on
  * an existing folder outside the grant. So "access denied" means it's there.
  */
+// Tipeline grants a plugin the file a step names, not its folder: write access starts at
+// the first folder that has to be created, and Node refuses mkdirSync (even recursive) on
+// an existing folder outside the grant. So a refusal means the folder is already there.
 function ensureFolderFor(file) {
-  const dir = path.dirname(file);
   try {
-    if (fs.statSync(dir).isDirectory()) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
   } catch (error) {
-    if (error.code === 'ERR_ACCESS_DENIED') return;
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code !== 'ERR_ACCESS_DENIED') throw error;
   }
-  fs.mkdirSync(dir, { recursive: true });
 }
 
 function parseJson(result, actionName) {
@@ -446,7 +446,7 @@ export default {
   description:
     'Runs Drush on a Drupal site over SSH or locally: status, cache rebuild, updates, deploy, config, cron, modules, security updates, logs, login links, database dumps and file transfer.',
   author: 'Tipeline',
-  version: '1.0.3',
+  version: '1.0.4',
   image: 'image.png',
 
   actions: {

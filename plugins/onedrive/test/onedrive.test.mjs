@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mockFetch, tempDir } from '../../../scripts/test-helpers.mjs';
+import { mockFetch, pluginDirOf, runUnderFileGrants, tempDir } from '../../../scripts/test-helpers.mjs';
 import plugin from '../index.mjs';
 
 const { actions } = plugin;
@@ -148,4 +148,24 @@ test('listFiles searches, filters type and pages', async () => {
   const files = await actions.listFiles({ accessToken, search: "q3 'report'", type: 'files' });
   assert.match(decodeURIComponent(fetchMock.calls[0].url.pathname), /search\(q='q3 ''report'''\)/);
   assert.deepEqual(files.map((f) => f.name), ['report.pdf', 'notes.txt']);
+});
+
+// Tipeline runs the plugin with access to the files a step names, not their folders.
+// Saving must work run after run into a folder that exists, and into a new one.
+test('downloadFile saves under Tipeline\'s file permissions, into an existing folder and a new one', () => {
+  const dir = fs.realpathSync(tempDir());
+  const save = (file) =>
+    runUnderFileGrants({
+      pluginDir: pluginDirOf(import.meta.url),
+      action: 'downloadFile',
+      params: { accessToken: 'EwB.test', item: '/Quote.docx', path: file },
+      files: [file],
+      reply: (url) => (url.pathname.endsWith('/content') ? { body: 'DOCX BYTES' } : { json: { id: 'I1', name: 'Quote.docx', file: { mimeType: 'text/plain' } } }),
+    });
+
+  for (const file of [path.join(dir, 'quote.docx'), path.join(dir, 'new', 'deeper', 'quote.docx')]) {
+    const saved = save(file);
+    assert.equal(saved, file);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'DOCX BYTES');
+  }
 });

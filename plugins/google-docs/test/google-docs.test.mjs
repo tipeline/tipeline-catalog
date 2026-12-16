@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mockFetch, tempDir } from '../../../scripts/test-helpers.mjs';
+import { mockFetch, pluginDirOf, runUnderFileGrants, tempDir } from '../../../scripts/test-helpers.mjs';
 import plugin from '../index.mjs';
 
 const { actions } = plugin;
@@ -141,4 +141,24 @@ test('exportDocument saves into a folder under the document title', async () => 
 test('API errors name the API and carry Google\'s message', async () => {
   fetchMock = mockFetch(() => ({ status: 404, json: { error: { message: 'Requested entity was not found.' } } }));
   await assert.rejects(actions.replaceText({ accessToken: token, documentId: 'd', find: 'x' }), /Google Docs API error: 404 .*not found/);
+});
+
+// Tipeline runs the plugin with access to the files a step names, not their folders.
+// Saving must work run after run into a folder that exists, and into a new one.
+test('exportDocument saves under Tipeline\'s file permissions, into an existing folder and a new one', () => {
+  const dir = fs.realpathSync(tempDir());
+  const save = (file) =>
+    runUnderFileGrants({
+      pluginDir: pluginDirOf(import.meta.url),
+      action: 'exportDocument',
+      params: { accessToken: 'ya29.test', documentId: 'd', path: file },
+      files: [file],
+      reply: (url) => (url.pathname.endsWith('/export') ? { body: 'PDF BYTES' } : { json: { name: 'Plan' } }),
+    });
+
+  for (const file of [path.join(dir, 'plan.pdf'), path.join(dir, 'new', 'deeper', 'plan.pdf')]) {
+    const saved = save(file);
+    assert.equal(saved, file);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'PDF BYTES');
+  }
 });
