@@ -471,6 +471,16 @@ plugin's docs examples and every plugin step in every YAML against that action's
   when that plugin was off and another of the group was on.
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
+- New, not released (2026-12-16, branch `feat/drupal-update-pull-request`): workflow `drupal-update-pull-request`
+  1.0.0. Reads composer.json/composer.lock from GitHub, runs `composer audit` and `composer update -W --no-install`
+  in a temporary folder on the server (no GitHub access needed there), commits composer.lock to
+  `tipeline/drupal-updates-<date>` and opens a PR. Run by Claude from the CLI against staging and the real repo
+  (`jdeg/ticoguide` PR #1: 73 packages, 187 advisories); the "already open" path too. Not run: "no advisories",
+  "nothing changed", `packages: all` / a list. Composer 2.7 has no `audit --abandoned`.
+- Core bug, found with it: `fileGrantsFor` grants a file param's **real** path (`/private/var/…`), but the plugin
+  opens the path it was given (`/var/…`) and Node's permission check doesn't resolve symlinks, so any plugin file
+  under a symlink (macOS `TMPDIR`, `/tmp`) is refused ("Access to this API has been restricted"). Fix in
+  tipeline `apps/core/src/plugin/PluginHosts.ts`: grant both paths. Workflows keep scratch files in `~/.tipeline/tmp`.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
