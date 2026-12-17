@@ -1,4 +1,4 @@
-version: 1.1.1
+version: 1.1.2
 name: 'Drupal: Database backup of a site'
 description: |
   Backs up a Drupal site's database as one gzipped SQL dump (.sql.gz), saved to a folder on this computer and optionally uploaded to Google Drive. Returns where the backup is, its size, the Drive link and a summary.
@@ -46,7 +46,7 @@ pipeline:
     - type: string
       name: sshHost
       label: SSH host
-      description: The server to connect to, e.g. example.com or 203.0.113.10. Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      description: The server to connect to, e.g. example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
       value: ''
       visibility: public
     - type: string
@@ -142,8 +142,12 @@ pipeline:
           if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
           const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
 
-          const sshHost = pick(input.sshHost, env.sshHost);
-          if (!sshHost) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+          const hostText = pick(input.sshHost, env.sshHost);
+          if (!hostText) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+          const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+          const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
           const sshUser = pick(input.sshUser, env.sshUser);
           if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
           const projectDir = pick(input.projectDir, env.projectDir);
@@ -153,6 +157,7 @@ pipeline:
             url,
             host,
             sshHost,
+            sshPort,
             sshUser,
             sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
             projectDir,
@@ -209,6 +214,7 @@ pipeline:
       params:
         config:
           host: '{{ site.sshHost }}'
+          port: '{= site.sshPort =}'
           username: '{{ site.sshUser }}'
           privateKeyPath: '{{ site.sshKeyPath }}'
           passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
@@ -261,7 +267,7 @@ pipeline:
       label: Delete the dump from the server
       params:
         connection: '{= connection =}'
-        command: "rm -f '{{ dump.path }}'"
+        command: "rm -f '{{ dump.path }}'; rmdir \"$(dirname '{{ dump.path }}')\" 2>/dev/null; true"
       onError: continue
 
     - group: ssh
