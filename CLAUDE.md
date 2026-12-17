@@ -500,6 +500,14 @@ plugin's docs examples and every plugin step in every YAML against that action's
   them). `drupal-update-pull-request` 1.0.3 also updates `drush/drush` with core (Drush 13.7 can't run deploy hooks
   on Drupal 11.5; 13.8.1 can) and tells you to export config after a new core minor version. The site needed:
   `symfony/runtime` in allow-plugins, config exported after `updatedb`, contrib folders no longer tracked, Drush 13.8.1.
+- New, not released (2026-12-17, branch `feat/drupal-error-alert-admin-audit`): workflows `drupal-error-alert`
+  (dblog entries of at least Error in the last N minutes, grouped, ignorable types, alert + email, resolves when
+  quiet) and `drupal-admin-audit` (user 1 and every role that's admin or has a powerful permission; flags new,
+  unexpected, unused or never-used admins; alert + email). Both read with `drush php:eval` (watchdog:show dates have
+  no year). Run by Claude from the CLI against staging: errors with test criticals (alert, then ignored → resolved),
+  audit with defaults, a temporary admin account, and nothing to flag. Then installed from the Local Hub and run
+  as saved runs (with `drupal-deploy` 1.1.2 and `drupal-update-pull-request` 1.0.3): all four completed, alerts in
+  Needs you. On `hub-release.json`. Not run: email, clicking through the desktop app.
 - Core bug, found with it: `fileGrantsFor` grants a file param's **real** path (`/private/var/…`), but the plugin
   opens the path it was given (`/var/…`) and Node's permission check doesn't resolve symlinks, so any plugin file
   under a symlink (macOS `TMPDIR`, `/tmp`) is refused ("Access to this API has been restricted"). Fix in
