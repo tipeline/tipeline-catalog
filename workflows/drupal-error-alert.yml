@@ -1,0 +1,378 @@
+version: 1.0.0
+name: 'Drupal: Errors logged by a site recently'
+description: |
+  Reads a Drupal site's log (dblog, the "Recent log messages" page) for errors logged in the last hour, or whatever window you set, and alerts you when there are any. Returns how many there were, the distinct messages with how often each happened and when last, and a summary.
+
+  Meant to run on a schedule as often as its window, say every hour with the default 60 minutes: when the window has errors it raises an alert in Tipeline (Needs you), critical for Critical, Alert or Emergency entries, and can email the summary too; the first run that finds none closes the alert. Repeated messages are grouped, and log types you name (e.g. cloudflare, php) can be left out. It only reads; it doesn't clear the log.
+
+  Needs the Drush plugin (group drush) from the hub, Drush on the site's server and the Database Logging module (dblog) turned on. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+author: Tipeline
+tags: [drupal, drush, errors, error, log, logs, watchdog, dblog, exceptions, php, monitoring, alert, alerts, notify, recent, uptime, health, hourly]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: number
+      name: minutes
+      label: Look back (minutes)
+      description: How far back to read the log. Match it to the schedule, e.g. 60 for an hourly run, 1440 for a daily one.
+      value: 60
+      visibility: public
+    - type: string
+      name: minSeverity
+      label: At least
+      description: 'The least serious entries to count: Error (errors and worse), Critical (critical, alert and emergency only) or Warning (warnings too).'
+      value: Error
+      visibility: public
+    - type: string
+      name: ignoreTypes
+      label: Leave out these log types
+      description: Log types to ignore, comma separated, as the log shows them, e.g. cloudflare, page not found. Empty = none.
+      value: ''
+      visibility: public
+    - type: string
+      name: emailTo
+      label: Email to
+      description: Email address to send the summary to when there are errors. Empty = no email, only the alert and the results.
+      value: ''
+      visibility: public
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many errors the window had and the distinct messages, worst first, in a few lines of Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Errors
+      description: How many log entries in the window were at least as serious as "At least" (ignored types left out).
+      value: 0
+      visibility: public
+      output: true
+    - type: string
+      name: risk
+      label: Risk
+      description: 'One of: none, low, high. High when an entry is Critical, Alert or Emergency.'
+      value: ''
+      visibility: public
+      output: true
+    - type: array
+      name: messages
+      label: Messages
+      description: 'One item per distinct message: type, severity, message, count, last (ISO date), and location (the page it happened on).'
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: site, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: logRead, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+          const hostText = pick(input.sshHost, env.sshHost);
+          if (!hostText) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+          const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+          const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
+          // Drupal's severity numbers (RFC 5424): 0 emergency … 3 error, 4 warning.
+          const LEVELS = { critical: 2, error: 3, warning: 4 };
+          const level = LEVELS[String(input.minSeverity || 'Error').trim().toLowerCase()];
+          if (level === undefined) throw new Error('"At least" must be Error, Critical or Warning, not ' + input.minSeverity + '.');
+          const minutes = Math.round(Number(input.minutes));
+          if (!(minutes >= 1 && minutes <= 525600)) throw new Error('"Look back (minutes)" must be between 1 and 525600 (a year), not ' + input.minutes + '.');
+
+          // Read straight from the log table: drush watchdog:show gives dates without a year
+          // or time zone. Messages are filled in the way Drupal shows them, up to 500 entries.
+          const php = [
+            '$since = time() - ' + minutes * 60 + ';',
+            "$where = 'severity <= :s AND timestamp > :t'; $args = [':s' => " + level + ", ':t' => $since];",
+            "$total = (int) \\Drupal::database()->query('SELECT COUNT(*) FROM {watchdog} WHERE ' . $where, $args)->fetchField();",
+            "$rows = \\Drupal::database()->queryRange('SELECT wid, type, severity, timestamp, message, variables, location FROM {watchdog} WHERE ' . $where . ' ORDER BY wid DESC', 0, 500, $args)->fetchAll();",
+            '$out = [];',
+            'foreach ($rows as $r) {',
+            "  $vars = @unserialize((string) $r->variables, ['allowed_classes' => FALSE]);",
+            "  $msg = is_array($vars) ? strtr((string) $r->message, array_map(fn ($v) => is_scalar($v) ? (string) $v : '', $vars)) : (string) $r->message;",
+            "  $out[] = ['type' => $r->type, 'severity' => (int) $r->severity, 'time' => gmdate('c', (int) $r->timestamp), 'message' => mb_substr(trim(preg_replace('/\\s+/', ' ', strip_tags(html_entity_decode($msg)))), 0, 300), 'location' => (string) $r->location];",
+            '}',
+            "echo json_encode(['total' => $total, 'entries' => $out]);",
+          ].join('\n');
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshPort,
+            sshUser,
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
+            projectDir,
+            minutes,
+            level,
+            phpArgs: [php],
+            ignore: String(input.ignoreTypes || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean),
+            alertKey: 'drupal-errors-' + host,
+          };
+        context:
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+            minutes: '{= minutes =}'
+            minSeverity: '{{ minSeverity }}'
+            ignoreTypes: '{{ ignoreTypes }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
+      destination: site
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ site.sshHost }}'
+          port: '{= site.sshPort =}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    # Carries on when it fails, so the connection is closed first; Sum up ends the run with the reason.
+    - group: drush
+      name: run
+      label: Read the log
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
+        command: php:eval
+        args: '{= site.phpArgs =}'
+      destination: logRead
+      onError: continue
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const out = String(read?.stdout || '');
+          let data;
+          try {
+            data = JSON.parse(out.slice(out.indexOf('{')));
+          } catch {
+            throw new Error('Couldn\'t read the log of ' + site.host + '. Check the SSH settings and the project folder, and that the Database Logging module (dblog) is on; the "Read the log" step shows the error.' + (out.trim() ? ' Drush said: ' + out.trim().slice(0, 300) : ''));
+          }
+          const NAMES = ['Emergency', 'Alert', 'Critical', 'Error', 'Warning', 'Notice', 'Info', 'Debug'];
+          const entries = (Array.isArray(data.entries) ? data.entries : []).filter((e) => !site.ignore.includes(String(e.type || '').toLowerCase()));
+          const ignoredCount = (Array.isArray(data.entries) ? data.entries.length : 0) - entries.length;
+          // The count covers every matching entry; only the newest 500 are read in full.
+          const count = Math.max(entries.length, (Number(data.total) || 0) - ignoredCount);
+
+          // Same type and message = one line, with how often and when last (entries come newest first).
+          const groups = new Map();
+          for (const e of entries) {
+            const key = e.type + '\u0000' + e.message;
+            const g = groups.get(key);
+            if (g) {
+              g.count += 1;
+              if (e.severity < g.level) g.level = e.severity;
+            } else {
+              groups.set(key, { type: e.type, level: e.severity, message: e.message, count: 1, last: e.time, location: e.location || '' });
+            }
+          }
+          const messages = [...groups.values()]
+            .sort((a, b) => a.level - b.level || b.count - a.count)
+            .map(({ level, ...g }) => ({ ...g, severity: NAMES[level] || String(level) }));
+
+          const high = entries.some((e) => e.severity <= 2);
+          const risk = count === 0 ? 'none' : high ? 'high' : 'low';
+          // "the last hour", "the last 3 hours", "the last day", "the last 45 minutes".
+          const span = (n, unit) => (n === 1 ? unit : n + ' ' + unit + 's');
+          const window = site.minutes % 1440 === 0 ? span(site.minutes / 1440, 'day') : site.minutes % 60 === 0 ? span(site.minutes / 60, 'hour') : span(site.minutes, 'minute');
+          const [one, many] = site.level <= 2 ? ['critical error', 'critical errors'] : site.level === 3 ? ['error', 'errors'] : ['error or warning', 'errors and warnings'];
+          const headline = count === 0
+            ? 'no ' + many + ' in the last ' + window
+            : count + ' ' + (count === 1 ? one : many) + ' in the last ' + window + (high ? ', critical' : '');
+
+          const MAX = 15;
+          const lines = ['**' + site.host + ': ' + headline + '**'];
+          for (const m of messages.slice(0, MAX)) {
+            lines.push('- ' + (['Emergency', 'Alert', 'Critical'].includes(m.severity) ? '🔴 ' : m.severity === 'Error' ? '🟠 ' : '🟡 ') + '**' + m.type + '** ' + m.severity.toLowerCase() + (m.count > 1 ? ' ×' + m.count : '') + ': ' + m.message + (m.location ? ' (' + m.location + ')' : ''));
+          }
+          if (messages.length > MAX) lines.push('- … and ' + (messages.length - MAX) + ' more (see Messages).');
+          if (ignoredCount > 0) lines.push('', 'Left out: ' + ignoredCount + ' ' + (ignoredCount === 1 ? 'entry' : 'entries') + ' of type ' + site.ignore.join(', ') + '.');
+          if (count > entries.length) lines.push('', 'Only the newest 500 entries were read; see Reports → Recent log messages on the site for the rest.');
+
+          return {
+            count,
+            risk,
+            messages,
+            summary: lines.join('\n'),
+            title: site.host + ': ' + headline,
+            subject: (high ? '[Critical] ' : '[Errors] ') + site.host + ': ' + headline,
+          };
+        context:
+          site: '{= site =}'
+          read: '{= logRead =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: risk
+        value: '{{ result.risk }}'
+    - group: variable
+      name: set
+      params:
+        name: messages
+        value: '{= result.messages =}'
+
+    # One open alert per site: raised again it counts up, and a quiet run closes it.
+    - group: flow
+      name: ifConditional
+      label: Critical errors
+      params:
+        firstOperand: '{{ risk }}'
+        compareAs: string
+        operator: eq
+        secondOperand: high
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: critical
+              key: '{{ site.alertKey }}'
+    - group: flow
+      name: elseIfConditional
+      label: Errors
+      params:
+        firstOperand: '{{ risk }}'
+        compareAs: string
+        operator: eq
+        secondOperand: low
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: warning
+              key: '{{ site.alertKey }}'
+    - group: flow
+      name: elseConditional
+      label: Quiet
+      params:
+        actions:
+          - group: alert
+            name: resolve
+            params:
+              key: '{{ site.alertKey }}'
+
+    - group: flow
+      name: ifConditional
+      label: Email the summary
+      params:
+        firstOperand: '{= count =}'
+        compareAs: number
+        operator: gt
+        secondOperand: 0
+        actions:
+          - group: flow
+            name: ifConditional
+            params:
+              firstOperand: '{{ emailTo }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: email
+                  name: send
+                  params:
+                    host: '{{ _env.SMTP_HOST }}'
+                    port: '{{ _env.SMTP_PORT }}'
+                    user: '{{ _env.SMTP_USER }}'
+                    pass: '{{ _env.SMTP_PASS }}'
+                    from: '{{ _env.SMTP_FROM }}'
+                    to: '{{ emailTo }}'
+                    subject: '{{ result.subject }}'
+                    text: '{{ summary }}'
