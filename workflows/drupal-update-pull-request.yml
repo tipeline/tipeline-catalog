@@ -1,0 +1,657 @@
+version: 1.0.0
+name: 'Drupal: Pull request with the security updates of a site'
+description: |
+  Opens a GitHub pull request that updates a Drupal site's composer.lock: by default the packages with security advisories (Drupal core, modules and PHP libraries), or the packages you name, or everything composer.json allows. Returns the pull request's link, the packages it updates (from and to), the advisories it fixes, those left (they need a change in composer.json, such as a new major version), and a summary.
+
+  Steps: it reads composer.json and composer.lock from the base branch on GitHub and checks the lock with composer audit. If there's nothing to update, or a Tipeline update pull request is already open, it stops there. Otherwise it runs composer update --with-all-dependencies --no-install in a temporary folder on the server, so the server's PHP decides what fits but the site itself isn't touched, then commits the new composer.lock to a new branch (tipeline/drupal-updates-<date>) and opens the pull request, which lists every update and advisory. Nothing is installed: review and merge the pull request, then deploy it, e.g. with "Drupal: Deploy new code to a site, with rollback", which runs composer install and drush deploy (database updates). Meant to run on a schedule, say every Thursday (drupal.org publishes advisories on Wednesdays).
+
+  Needs the GitHub plugin (group github) and the Drush plugin (group drush) from the hub, and a GitHub personal access token with Contents and Pull requests (read and write) access to the repository in GITHUB_TOKEN (~/.tipeline/.env). On the server: PHP and Composer (a staging or development server is best; composer.json and composer.lock must be at the repository's root). The server comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER and DRUSH_SSH_KEY_PATH; DRUSH_PROJECT_DIR (the Composer project folder on the server) is only read to find the repository when "Repository" is empty. DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env.
+author: Tipeline
+tags: [drupal, composer, security, updates, update, upgrade, pull-request, pr, github, advisories, sa-core, sa-contrib, vulnerabilities, cve, audit, dependencies, modules, core, patch, maintenance, weekly]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: repo
+      label: Repository
+      description: 'The site''s GitHub repository, "owner/name" or its link, e.g. acme/example-site. Empty = the "origin" remote of the project folder on the server.'
+      value: ''
+      visibility: public
+    - type: string
+      name: baseBranch
+      label: Base branch
+      description: The branch to update and open the pull request against. Empty = main.
+      value: ''
+      visibility: public
+    - type: string
+      name: packages
+      label: Packages
+      description: 'Empty = the packages with security advisories. "all" = every package, as far as composer.json allows. Or a list of package names, e.g. drupal/core-* drupal/webform (comma or space separated).'
+      value: ''
+      visibility: public
+    - type: boolean
+      name: draft
+      label: Open as a draft
+      description: Open the pull request as a draft.
+      value: false
+      visibility: public
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Used to name the pull request. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server that runs Composer, e.g. staging.example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder, e.g. /var/www/example. Only read to find the repository when "Repository" is empty. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: The pull request, what it updates and the advisories it fixes, or why none was opened, in a few lines of Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: pullRequest
+      label: Pull request
+      description: Link to the pull request (also when one was already open). Empty when there was nothing to update.
+      value: ''
+      visibility: public
+      output: true
+    - type: array
+      name: updated
+      label: Updated packages
+      description: 'One item per package the pull request changes: name, from and to (versions; empty from = newly added, empty to = removed).'
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: fixed
+      label: Advisories fixed
+      description: 'The advisories the update fixes: name, title, severity, cve, link.'
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: remaining
+      label: Advisories left
+      description: 'The advisories still there after the update (they need a change in composer.json): name, version, title, severity, cve, link.'
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: plan, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: origin, value: {}, visibility: private }
+    - { type: string, name: repoName, value: '', visibility: private }
+    - { type: array, name: openPulls, value: [], visibility: private }
+    - { type: object, name: existing, value: {}, visibility: private }
+    - { type: object, name: auditBefore, value: {}, visibility: private }
+    - { type: object, name: choice, value: {}, visibility: private }
+    - { type: object, name: updateRun, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+    - { type: object, name: pull, value: {}, visibility: private }
+
+  actions:
+    # The same site inputs as every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+          const hostText = pick(input.sshHost, env.sshHost);
+          if (!hostText) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+          const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+          const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+
+          // The repository: typed in, else read from the project folder's origin remote.
+          const repo = String(input.repo ?? '').trim();
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!repo && !projectDir) throw new Error('Set "Repository" (owner/name), or "Project folder on the server" (or DRUSH_PROJECT_DIR) to read it from the site\'s Git remote.');
+
+          const base = String(input.baseBranch ?? '').trim() || 'main';
+          if (!/^[\w./-]+$/.test(base)) throw new Error('"Base branch" isn\'t a branch name: ' + base + '.');
+
+          // Local time for the branch name: tipeline/drupal-updates-2026-12-17-0930.
+          const now = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          const day = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+          const stamp = day + '-' + pad(now.getHours()) + pad(now.getMinutes());
+          const token = Math.random().toString(36).slice(2, 8);
+
+          // Both work folders are deleted at the end. Not the system temp folder: on macOS
+          // it's behind a symlink (/var → /private/var), which plugin file access refuses.
+          if (!homeDir) throw new Error('Couldn\'t find your home folder for the temporary files.');
+          const tmp = homeDir + '/.tipeline/tmp';
+          const localDir = tmp + '/tipeline-drupal-update-' + host + '-' + stamp + '-' + token;
+          const remoteDir = '/tmp/tipeline-drupal-update-' + stamp + '-' + token;
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshPort,
+            sshUser,
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
+            repo,
+            base,
+            branch: 'tipeline/drupal-updates-' + stamp,
+            day,
+            localDir,
+            remoteDir,
+            originCmd: 'cd ' + q(projectDir) + ' 2>/dev/null && git remote get-url origin',
+            mkdirCmd: 'mkdir -m 700 ' + q(remoteDir),
+            cleanupCmd: 'rm -rf ' + q(remoteDir),
+            // composer audit exits non-zero when it finds advisories; only its JSON matters.
+            auditCmd: [
+              'command -v composer >/dev/null 2>&1 || { echo TIPELINE_ERR=composer; exit 0; }',
+              'cd ' + q(remoteDir) + ' || exit 0',
+              'out=$(COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1 composer audit --locked --format=json 2>audit-error.log)',
+              // No report: show why (Composer's warnings go to stderr too, so only then).
+              'if [ -n "$out" ]; then printf \'%s\\n\' "$out"; else echo TIPELINE_ERR=audit; tail -n 8 audit-error.log; fi',
+              'exit 0',
+            ].join('\n'),
+          };
+        context:
+          input:
+            repo: '{{ repo }}'
+            baseBranch: '{{ baseBranch }}'
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
+      destination: plan
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ plan.sshHost }}'
+          port: '{= plan.sshPort =}'
+          username: '{{ plan.sshUser }}'
+          privateKeyPath: '{{ plan.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    - group: flow
+      name: ifConditional
+      label: Repository from the server
+      params:
+        firstOperand: '{{ plan.repo }}'
+        compareAs: string
+        operator: empty
+        actions:
+          - group: ssh
+            name: exec
+            label: Read the Git remote
+            params:
+              connection: '{= connection =}'
+              command: '{{ plan.originCmd }}'
+            destination: origin
+
+    - group: script
+      name: runScript
+      label: Which repository
+      params:
+        code: |
+          // owner/name, a GitHub link, or a Git remote URL (git@github.com:owner/name.git).
+          const text = String(typed || '').trim() || String(remote?.stdout || '').trim();
+          if (!text) {
+            throw new Error('Couldn\'t read the Git remote of the project folder on the server' + (remote?.stderr ? ' (' + String(remote.stderr).trim() + ')' : '') + '. Set "Repository" to owner/name.');
+          }
+          const m = /^(?:(?:https?:\/\/|ssh:\/\/)?(?:[^@/]+@)?github\.com[:/])?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(text);
+          if (!m) throw new Error('"' + text + '" isn\'t a GitHub repository. Set "Repository" to owner/name.');
+          return m[1] + '/' + m[2];
+        context:
+          typed: '{{ plan.repo }}'
+          remote: '{= origin =}'
+      destination: repoName
+
+    # One update pull request at a time: an open one from an earlier run is
+    # reported instead of opening another.
+    - group: github
+      name: listPullRequests
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ repoName }}'
+        state: open
+        maxResults: 100
+      destination: openPulls
+
+    - group: script
+      name: runScript
+      label: Update already open
+      params:
+        code: |
+          const found = (Array.isArray(pulls) ? pulls : []).find((p) => String(p.head ?? p.headBranch ?? '').startsWith('tipeline/drupal-updates-'));
+          return found ? { url: found.url, number: found.number, title: found.title } : {};
+        context:
+          pulls: '{= openPulls =}'
+      destination: existing
+
+    - group: flow
+      name: ifConditional
+      label: Already open
+      params:
+        firstOperand: '{{ existing.url }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: variable
+            name: set
+            params:
+              name: pullRequest
+              value: '{{ existing.url }}'
+          - group: variable
+            name: set
+            params:
+              name: summary
+              value: '**{{ plan.host }}: an update pull request is already open**, [#{{ existing.number }} {{ existing.title }}]({{ existing.url }}). Merge or close it, then run this again.'
+          - group: flow
+            name: stop
+
+    # composer.json and composer.lock of the base branch, through this computer
+    # to a temporary folder on the server.
+    - group: ssh
+      name: exec
+      label: Make a temporary folder on the server
+      params:
+        connection: '{= connection =}'
+        command: '{{ plan.mkdirCmd }}'
+    - group: github
+      name: getFile
+      label: Read composer.json
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ repoName }}'
+        path: composer.json
+        ref: '{{ plan.base }}'
+        saveTo: '{{ plan.localDir }}/composer.json'
+    - group: github
+      name: getFile
+      label: Read composer.lock
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ repoName }}'
+        path: composer.lock
+        ref: '{{ plan.base }}'
+        saveTo: '{{ plan.localDir }}/composer.lock'
+    - group: drush
+      name: upload
+      params:
+        connection: '{= connection =}'
+        localPath: '{{ plan.localDir }}/composer.json'
+        remotePath: '{{ plan.remoteDir }}/composer.json'
+    - group: drush
+      name: upload
+      params:
+        connection: '{= connection =}'
+        localPath: '{{ plan.localDir }}/composer.lock'
+        remotePath: '{{ plan.remoteDir }}/composer.lock'
+
+    - group: ssh
+      name: exec
+      label: Check for advisories
+      params:
+        connection: '{= connection =}'
+        command: '{{ plan.auditCmd }}'
+      destination: auditBefore
+
+    - group: script
+      name: runScript
+      label: Choose the packages
+      params:
+        code: |
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+          const out = String(audit?.stdout || '');
+          if (out.includes('TIPELINE_ERR=composer')) throw new Error('Composer isn\'t installed on ' + plan.sshHost + ' (or not on the SSH user\'s PATH).');
+          if (out.includes('TIPELINE_ERR=audit')) throw new Error('composer audit failed on ' + plan.sshHost + ': ' + out.split('TIPELINE_ERR=audit')[1].trim().slice(0, 600));
+          let report;
+          try {
+            report = JSON.parse(out.slice(out.indexOf('{')));
+          } catch {
+            throw new Error('composer audit didn\'t return a report: ' + (out.trim() || String(audit?.stderr || '').trim()).slice(0, 400));
+          }
+          // advisories: { package: [ … ] }, or { package: { id: … } } in some Composer versions.
+          const flat = (adv) => Object.entries(adv || {}).flatMap(([name, list]) =>
+            (Array.isArray(list) ? list : Object.values(list || {})).map((a) => ({
+              name,
+              id: a.advisoryId,
+              title: a.title,
+              severity: a.severity || '',
+              cve: a.cve || '',
+              link: a.link,
+              affectedVersions: a.affectedVersions,
+            })),
+          );
+          const before = flat(report.advisories);
+
+          const typed = String(packages ?? '').trim();
+          let mode = 'security';
+          let names = [];
+          if (/^all$/i.test(typed)) {
+            mode = 'all';
+          } else if (typed) {
+            mode = 'list';
+            names = typed.split(/[\s,]+/).filter(Boolean);
+            const bad = names.find((n) => !/^[\w.*-]+\/[\w.*-]+$/.test(n));
+            if (bad) throw new Error('"' + bad + '" isn\'t a package name; use vendor/name, e.g. drupal/webform or drupal/core-*.');
+          } else {
+            names = [...new Set(before.map((a) => a.name))];
+          }
+          // Core comes as several packages (core-recommended pins core): update them together.
+          if (names.includes('drupal/core')) names = [...new Set([...names.filter((n) => n !== 'drupal/core'), 'drupal/core', 'drupal/core-*'])];
+
+          const nothing = mode === 'security' && names.length === 0;
+          const args = names.map(q).join(' ');
+          const env = 'COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1 COMPOSER_MEMORY_LIMIT=-1';
+          // The PHP at the end prints both lock files' versions and the new audit as one JSON line.
+          const php = [
+            '<?php',
+            '$v = function ($f) { $l = json_decode(file_get_contents($f), true); $o = []; foreach (array_merge($l["packages"] ?? [], $l["packages-dev"] ?? []) as $p) { $o[$p["name"]] = $p["version"]; } return $o; };',
+            '$log = is_file("update.log") ? array_slice(file("update.log", FILE_IGNORE_NEW_LINES), -25) : [];',
+            'echo "TIPELINE_JSON=" . json_encode(["code" => (int) $argv[1], "before" => $v("composer.lock.before"), "after" => $v("composer.lock"), "audit" => json_decode((string) @file_get_contents("audit-after.json"), true), "log" => implode("\\n", $log)]) . "\\n";',
+          ].join('\n');
+          const updateCmd = [
+            'cd ' + q(plan.remoteDir) + ' || exit 0',
+            'cp composer.lock composer.lock.before',
+            env + ' composer update ' + args + ' --with-all-dependencies --no-install --no-scripts --no-plugins --no-progress > update.log 2>&1',
+            'code=$?',
+            env + ' composer audit --locked --format=json > audit-after.json 2>/dev/null',
+            "cat > tipeline-diff.php <<'TIPELINE_PHP'",
+            php,
+            'TIPELINE_PHP',
+            'php tipeline-diff.php "$code"',
+          ].join('\n');
+
+          return { mode, names, before, nothing, updateCmd };
+        context:
+          audit: '{= auditBefore =}'
+          packages: '{{ packages }}'
+          plan: '{= plan =}'
+      destination: choice
+
+    - group: flow
+      name: ifConditional
+      label: No advisories
+      params:
+        firstOperand: '{= choice.nothing =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: ssh
+            name: exec
+            params:
+              connection: '{= connection =}'
+              command: '{{ plan.cleanupCmd }}'
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: folder
+            name: delete
+            params:
+              src: '{{ plan.localDir }}'
+          - group: variable
+            name: set
+            params:
+              name: summary
+              value: '**{{ plan.host }}: no security updates needed.** composer audit found no advisories in composer.lock on {{ repoName }} ({{ plan.base }}), so no pull request was opened.'
+          - group: flow
+            name: stop
+
+    - group: ssh
+      name: exec
+      label: Run composer update
+      params:
+        connection: '{= connection =}'
+        command: '{{ choice.updateCmd }}'
+      destination: updateRun
+
+    - group: script
+      name: runScript
+      label: Work out the changes
+      params:
+        code: |
+          const out = String(run?.stdout || '');
+          const line = out.split('\n').find((l) => l.startsWith('TIPELINE_JSON='));
+          if (!line) throw new Error('composer update didn\'t finish on ' + plan.sshHost + ': ' + (String(run?.stderr || '').trim() || out.trim()).slice(-600));
+          const data = JSON.parse(line.slice('TIPELINE_JSON='.length));
+          if (data.code !== 0) throw new Error('composer update failed (exit ' + data.code + '):\n' + data.log);
+
+          // Severity words from composer audit and drupal.org, worst first.
+          const LEVELS = ['highly critical', 'critical', 'high', 'moderately critical', 'medium', 'moderate', 'less critical', 'low', 'not critical'];
+          const rank = (s) => {
+            const i = LEVELS.indexOf(String(s ?? '').toLowerCase());
+            return i === -1 ? LEVELS.length : i;
+          };
+          const bySeverity = (a, b) => rank(a.severity) - rank(b.severity) || String(a.name).localeCompare(String(b.name));
+
+          const updated = [...new Set([...Object.keys(data.before), ...Object.keys(data.after)])]
+            .filter((n) => data.before[n] !== data.after[n])
+            .sort()
+            .map((name) => ({ name, from: data.before[name] || '', to: data.after[name] || '' }));
+
+          const afterList = Object.entries(data.audit?.advisories || {}).flatMap(([name, list]) =>
+            (Array.isArray(list) ? list : Object.values(list || {})).map((a) => ({ name, id: a.advisoryId, title: a.title, severity: a.severity || '', cve: a.cve || '', link: a.link })),
+          );
+          const stillThere = new Set(afterList.map((a) => a.name + ' ' + a.id));
+          const fixed = before.filter((a) => !stillThere.has(a.name + ' ' + a.id)).sort(bySeverity)
+            .map(({ name, title, severity, cve, link }) => ({ name, title, severity, cve, link }));
+          const remaining = afterList.sort(bySeverity)
+            .map(({ name, title, severity, cve, link }) => ({ name, version: data.after[name] || '', title, severity, cve, link }));
+
+          const plural = (n, word) => n + ' ' + (n === 1 ? word : word === 'advisory' ? 'advisories' : word + 's');
+          const advisoryLine = (a) => '- **' + a.name + '**' + (a.severity ? ' (' + a.severity + ')' : '') + ': [' + a.title + '](' + a.link + ')' + (a.cve ? ' ' + a.cve : '');
+          const MAX = 40;
+          const capped = (list, fn) => list.slice(0, MAX).map(fn).concat(list.length > MAX ? ['- … and ' + (list.length - MAX) + ' more'] : []);
+
+          // Packages asked for by name: the most interesting go in the title.
+          const core = updated.find((u) => u.name === 'drupal/core');
+          const what = mode === 'security' ? 'Security updates' : 'Updates';
+          const title = what + ' for ' + plan.host + ': ' + (core ? 'Drupal core ' + core.from + ' → ' + core.to + (updated.length > 1 ? ' and ' + plural(updated.length - 1, 'other package') : '') : plural(updated.length, 'package'));
+
+          const body = [
+            'Updates composer.lock on `' + plan.base + '`' + (mode === 'security' ? ' for the packages with security advisories' : mode === 'all' ? ' for every package, as far as composer.json allows' : ' for ' + names.join(', ')) + '. Made by Tipeline with `composer update --with-all-dependencies` on ' + plan.sshHost + '; composer.json isn\'t changed.',
+            '',
+            '### ' + plural(updated.length, 'package') + ' updated',
+            '',
+            '| Package | From | To |',
+            '|---|---|---|',
+            ...updated.map((u) => '| ' + u.name + ' | ' + (u.from || '(new)') + ' | ' + (u.to || '(removed)') + ' |'),
+            '',
+            '### ' + plural(fixed.length, 'advisory') + ' fixed',
+            '',
+            ...(fixed.length ? capped(fixed, advisoryLine) : ['None.']),
+            ...(remaining.length
+              ? ['', '### ' + plural(remaining.length, 'advisory') + ' left', '', 'These need a change in composer.json (often a new major version), so this pull request can\'t fix them:', '', ...capped(remaining, advisoryLine)]
+              : []),
+            '',
+            '### After merging',
+            '',
+            'Deploy as usual: `composer install`, then `drush deploy` (or at least `drush updatedb`), since updates can bring database updates. Tipeline\'s "Drupal: Deploy new code to a site, with rollback" does both and rolls back if something breaks.',
+          ].join('\n');
+
+          const fixedText = fixed.length ? ', fixes ' + plural(fixed.length, 'advisory'): '';
+          const leftText = remaining.length ? '; ' + plural(remaining.length, 'advisory') + ' left (they need a change in composer.json)' : '';
+          return {
+            changed: updated.length > 0,
+            updated,
+            fixed,
+            remaining,
+            title,
+            body,
+            commitMessage: title + '\n\ncomposer update ' + (names.length ? names.join(' ') + ' ' : '') + '--with-all-dependencies',
+            headline: plural(updated.length, 'package') + ' updated' + fixedText + leftText,
+            noChange: '**' + plan.host + ': nothing to update.** composer update found no newer versions that composer.json allows' + (remaining.length ? '; ' + plural(remaining.length, 'advisory') + ' need a change in composer.json (often a new major version):\n\n' + capped(remaining, advisoryLine).join('\n') : '.'),
+          };
+        context:
+          run: '{= updateRun =}'
+          before: '{= choice.before =}'
+          mode: '{{ choice.mode }}'
+          names: '{= choice.names =}'
+          plan: '{= plan =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: updated
+        value: '{= result.updated =}'
+    - group: variable
+      name: set
+      params:
+        name: fixed
+        value: '{= result.fixed =}'
+    - group: variable
+      name: set
+      params:
+        name: remaining
+        value: '{= result.remaining =}'
+
+    - group: flow
+      name: ifConditional
+      label: Nothing changed
+      params:
+        firstOperand: '{= result.changed =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: ssh
+            name: exec
+            params:
+              connection: '{= connection =}'
+              command: '{{ plan.cleanupCmd }}'
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: folder
+            name: delete
+            params:
+              src: '{{ plan.localDir }}'
+          - group: variable
+            name: set
+            params:
+              name: summary
+              value: '{{ result.noChange }}'
+          - group: flow
+            name: stop
+
+    # The new composer.lock back to this computer, then to a new branch on GitHub.
+    - group: drush
+      name: download
+      params:
+        connection: '{= connection =}'
+        remotePath: '{{ plan.remoteDir }}/composer.lock'
+        localPath: '{{ plan.localDir }}/composer.lock.updated'
+    - group: ssh
+      name: exec
+      label: Remove the temporary folder on the server
+      params:
+        connection: '{= connection =}'
+        command: '{{ plan.cleanupCmd }}'
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: github
+      name: createBranch
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ repoName }}'
+        branch: '{{ plan.branch }}'
+        from: '{{ plan.base }}'
+    - group: github
+      name: createOrUpdateFile
+      label: Commit composer.lock
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ repoName }}'
+        path: composer.lock
+        fromFile: '{{ plan.localDir }}/composer.lock.updated'
+        message: '{{ result.commitMessage }}'
+        branch: '{{ plan.branch }}'
+    - group: github
+      name: createPullRequest
+      params:
+        token: '{{ _env.GITHUB_TOKEN }}'
+        repo: '{{ repoName }}'
+        head: '{{ plan.branch }}'
+        base: '{{ plan.base }}'
+        title: '{{ result.title }}'
+        body: '{{ result.body }}'
+        draft: '{= draft =}'
+      destination: pull
+
+    - group: folder
+      name: delete
+      params:
+        src: '{{ plan.localDir }}'
+
+    - group: variable
+      name: set
+      params:
+        name: pullRequest
+        value: '{{ pull.url }}'
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '**{{ plan.host }}: [pull request #{{ pull.number }}]({{ pull.url }}) opened**, {{ result.headline }}.'
