@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.1.0
+    date: 2026-12-17
+    notes: >-
+      New "Keep the newest backups" input (default 10): after a good deploy, older before-deploy backups of the site in the backup folder are deleted. 0 keeps them all.
   - version: 1.0.0
     date: 2026-12-16
     notes: >-

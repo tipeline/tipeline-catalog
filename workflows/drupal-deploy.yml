@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Drupal: Deploy new code to a site, with rollback'
 description: |
   Deploys the latest code of a Drupal site's Git branch to its server: backup, maintenance mode, git pull, composer install, drush deploy, checks, and back out of maintenance mode. If anything fails it rolls back on its own: the previous code, packages and database come back. Returns what was deployed (commits, from and to), where the backup is, whether it rolled back, and a summary.
@@ -61,6 +61,12 @@ pipeline:
       label: Backup folder
       description: Folder on this computer for the before-deploy database backup. Empty = ~/Tipeline/backups/<site>.
       value: ''
+      visibility: public
+    - type: number
+      name: keepLast
+      label: Keep the newest backups
+      description: After a good deploy, keep this many of the site's before-deploy backups in the backup folder and delete the older ones. Only this workflow's backups are touched (named <site>-database-<date>-before-deploy.sql.gz); other backups and files are left alone. 0 = keep them all.
+      value: 10
       visibility: public
     - type: string
       name: emailTo
@@ -176,6 +182,9 @@ pipeline:
     - { type: object, name: rollback, value: {}, visibility: private }
     - { type: object, name: maintenanceAfter, value: {}, visibility: private }
     - { type: object, name: result, value: {}, visibility: private }
+    - { type: array, name: localFiles, value: [], visibility: private }
+    - { type: array, name: localOld, value: [], visibility: private }
+    - { type: string, name: oldPath, value: '', visibility: private }
 
   actions:
     # The same site inputs in every Drupal workflow: what's typed in wins,
@@ -1052,12 +1061,64 @@ pipeline:
       params:
         connection: '{= connection =}'
 
+    - group: flow
+      name: ifConditional
+      label: Delete older backups
+      params:
+        firstOperand: '{= keepLast =}'
+        compareAs: number
+        operator: gt
+        secondOperand: 0
+        actions:
+          - group: folder
+            name: getFiles
+            label: List the backup folder
+            params:
+              src: '{{ plan.dir }}'
+            destination: localFiles
+            onError: continue
+          - group: script
+            name: runScript
+            label: Pick the older backups
+            params:
+              code: |
+                // Only after a good deploy: when it failed, every backup stays.
+                // Only this workflow's backups of this site, newest first by the
+                // date in the name; the newest ones are kept.
+                if (!ok) return [];
+                const escaped = String(host).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const pattern = new RegExp('^' + escaped + '-database-\\d{4}-\\d{2}-\\d{2}-\\d{6}-before-deploy\\.sql\\.gz$');
+                const keep = Math.max(0, Math.floor(Number(keepLast) || 0));
+                const names = (Array.isArray(files) ? files : []).map(String).filter((n) => pattern.test(n)).sort().reverse();
+                return names.slice(keep).map((n) => dir + '/' + n);
+              context:
+                ok: '{= outcome.ok =}'
+                files: '{= localFiles =}'
+                host: '{{ plan.host }}'
+                dir: '{{ plan.dir }}'
+                keepLast: '{= keepLast =}'
+            destination: localOld
+          - group: flow
+            name: forEachLoop
+            label: Delete them
+            params:
+              iterable: '{= localOld =}'
+              currentItem: oldPath
+              actions:
+                - group: file
+                  name: remove
+                  params:
+                    src: '{{ oldPath }}'
+                  onError: continue
+            onError: continue
+
     - group: script
       name: runScript
       label: Sum up
       params:
         code: |
           const short = (h) => String(h || '').slice(0, 8);
+          const deletedOld = Array.isArray(localOld) ? localOld : [];
           const began = new Date((decision && decision.decidedAt) || plan.startedAt);
           const seconds = Math.max(0, Math.round((Date.now() - began) / 1000));
           const n = job.behind;
@@ -1082,6 +1143,7 @@ pipeline:
                 stillInMaintenance ? '⚠️ Turning maintenance mode off failed: the site is still in maintenance mode.' : '',
                 pagesNote,
                 'The database before the deploy is backed up at ' + backupFile.path + '.',
+                deletedOld.length ? 'Deleted ' + deletedOld.length + ' older before-deploy backup' + (deletedOld.length === 1 ? '' : 's') + ' to keep the newest ' + keepLast + '.' : '',
               ].filter(Boolean).join('\n'),
             };
           }
@@ -1119,6 +1181,8 @@ pipeline:
           maintenance: '{= maintenanceAfter =}'
           rollback: '{= rollback =}'
           rollBack: '{= rollBack =}'
+          localOld: '{= localOld =}'
+          keepLast: '{= keepLast =}'
       destination: result
 
     - group: variable

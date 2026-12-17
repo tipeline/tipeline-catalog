@@ -1,4 +1,8 @@
 changelog:
+  - version: 1.1.2
+    date: 2026-12-17
+    notes: >-
+      "SSH host" takes a port when it isn't 22, as host:port (example.com:2222).
   - version: 1.1.1
     date: 2026-12-15
     notes: >-

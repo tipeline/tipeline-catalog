@@ -435,7 +435,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `publish:hub` is fine again (its dry run flags `discord`, `gmail` and `slack` as changed at the same
   version, but the files in their zips match the hub's; only the packing differs). Needs tipeline's plugin update check fix (PR #33) in a Core release, or
   Core holds these plugin updates back as breaking.
-- **Tested 2026-12-16, ready to release** (not on hub.tipeline.com yet): the new workflow `drupal-deploy`
+- 2026-12-16 release (by name): the new workflow `drupal-deploy`
   1.0.0 (fast-forward deploy with approval, database backup, maintenance mode, `drush deploy`, page checks,
   and rollback of code, packages and database) and `drush` 1.0.6 (maintenance mode read right on Drush 13.7,
   where it always said "off"; `status` drops `db-password`, which ended up in run history). Tested against
@@ -444,6 +444,11 @@ plugin's docs examples and every plugin step in every YAML against that action's
   rollbacks) and by the maintainer in the app from a clean `~/.tipeline`, installed from the Local Hub
   (up to date, reject, approve). Not run for real: the approval timeout, and a rollback set off by a broken
   page (Core can't reach `.localhost` sites).
+- Not released yet (2026-12-17, branch `fix/drupal-workflows-ssh-port`): every Drupal workflow takes
+  `host:port` in "SSH host", the database backup and restore remove the empty dated folder Drush leaves in
+  `~/drush-backups`, and `drupal-deploy` 1.1.0 keeps the newest N before-deploy backups (default 10). Run by
+  Claude from the CLI against staging on port 2223: health summary, config drift, security updates, database
+  backup, and a deploy with retention. Not run: files backup (2.4 GB), restore, login link (sends email).
 
 ## Open follow-ups
 
@@ -460,12 +465,10 @@ plugin's docs examples and every plugin step in every YAML against that action's
   under Core's grants. In `drush` 1.0.4, `google-drive` and `google-docs` 1.0.2, `onedrive`
   1.0.2, `github` 1.1.1 and `telegram` 1.1.2 (drush 1.0.3 fixed existing folders but broke
   new ones).
-- Other Drupal workflows: accept `host:port` in "SSH host" and remove the empty dated folder Drush leaves
-  in `~/drush-backups` after a dump, as `drupal-deploy` does. `drupal-deploy` keeps every before-deploy
-  backup; add a "keep the newest N" input like the database backup's.
-- Core, found with `drupal-deploy`: values from `_env` are masked before an approval but shown in plain
-  text in the steps after the run resumes; a workflow installed from a file pins its steps to
-  `tipeline/<group>` even when that plugin is off and another of the group is on.
+- Core, found with `drupal-deploy` (fixed on tipeline branch `fix/core-drupal-deploy-findings`, unit-tested,
+  not merged or released): values from `_env` were masked before an approval but shown in plain text in the
+  steps after the run resumes; a workflow installed from a file pinned its steps to `tipeline/<group>` even
+  when that plugin was off and another of the group was on.
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
