@@ -1,9 +1,9 @@
-version: 1.0.1
+version: 1.0.3
 name: 'Drupal: Pull request with the security updates of a site'
 description: |
   Opens a GitHub pull request that updates a Drupal site's composer.lock: by default the packages with security advisories (Drupal core, modules and PHP libraries), or the packages you name, or everything composer.json allows. Returns the pull request's link, the packages it updates (from and to), the advisories it fixes, those left (they need a change in composer.json, such as a new major version), and a summary.
 
-  Steps: it reads composer.json and composer.lock from the base branch on GitHub and checks the lock with composer audit. If there's nothing to update, or a Tipeline update pull request is already open, it stops there. Otherwise it runs composer update --with-all-dependencies --no-install in a temporary folder on the server, so the server's PHP decides what fits but the site itself isn't touched, then commits the new composer.lock to a new branch (tipeline/drupal-updates-<date>) and opens the pull request, which lists every update and advisory. Nothing is installed: review and merge the pull request, then deploy it, e.g. with "Drupal: Deploy new code to a site, with rollback", which runs composer install and drush deploy (database updates). Meant to run on a schedule, say every Thursday (drupal.org publishes advisories on Wednesdays).
+  Steps: it reads composer.json and composer.lock from the base branch on GitHub and checks the lock with composer audit. If there's nothing to update, or a Tipeline update pull request is already open, it stops there. Otherwise it runs composer update --with-all-dependencies --no-install in a temporary folder on the server, so the server's PHP decides what fits but the site itself isn't touched, then commits the new composer.lock to a new branch (tipeline/drupal-updates-<date>) and opens the pull request, which lists every update and advisory. An update that brings a new Composer plugin composer.json's allow-plugins doesn't mention (composer install would refuse it) is opened as a draft with a warning, so you decide about the plugin before merging. Nothing is installed: review and merge the pull request, then deploy it, e.g. with "Drupal: Deploy new code to a site, with rollback", which runs composer install and drush deploy (database updates). Meant to run on a schedule, say every Thursday (drupal.org publishes advisories on Wednesdays).
 
   Needs the GitHub plugin (group github) and the Drush plugin (group drush) from the hub, and a GitHub personal access token with Contents and Pull requests (read and write) access to the repository in GITHUB_TOKEN (~/.tipeline/.env). On the server: PHP and Composer (a staging or development server is best; composer.json and composer.lock must be at the repository's root). The server comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER and DRUSH_SSH_KEY_PATH; DRUSH_PROJECT_DIR (the Composer project folder on the server) is only read to find the repository when "Repository" is empty. DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env.
 author: Tipeline
@@ -104,6 +104,14 @@ pipeline:
       visibility: public
       output: true
 
+    - type: array
+      name: newPlugins
+      label: Plugins to decide on
+      description: New Composer plugins that composer.json's allow-plugins doesn't mention. composer install refuses them, so the pull request is opened as a draft until composer.json decides.
+      value: []
+      visibility: public
+      output: true
+
     # Working data
     - { type: object, name: plan, value: {}, visibility: private }
     - { type: sshConnection, name: connection, visibility: private }
@@ -116,6 +124,7 @@ pipeline:
     - { type: object, name: updateRun, value: {}, visibility: private }
     - { type: object, name: result, value: {}, visibility: private }
     - { type: object, name: pull, value: {}, visibility: private }
+    - { type: boolean, name: draftPull, value: false, visibility: private }
 
   actions:
     # The same site inputs as every Drupal workflow: what's typed in wins,
@@ -397,7 +406,8 @@ pipeline:
             names = [...new Set(before.map((a) => a.name))];
           }
           // Core comes as several packages (core-recommended pins core): update them together.
-          if (names.includes('drupal/core')) names = [...new Set([...names.filter((n) => n !== 'drupal/core'), 'drupal/core', 'drupal/core-*'])];
+          // Drush follows core's internals (Drush 13.7 can't run deploy hooks on Drupal 11.5), so it goes too.
+          if (names.includes('drupal/core')) names = [...new Set([...names.filter((n) => n !== 'drupal/core'), 'drupal/core', 'drupal/core-*', 'drush/drush'])];
 
           const nothing = mode === 'security' && names.length === 0;
           const args = names.map(q).join(' ');
@@ -407,7 +417,12 @@ pipeline:
             '<?php',
             '$v = function ($f) { $l = json_decode(file_get_contents($f), true); $o = []; foreach (array_merge($l["packages"] ?? [], $l["packages-dev"] ?? []) as $p) { $o[$p["name"]] = $p["version"]; } return $o; };',
             '$log = is_file("update.log") ? array_slice(file("update.log", FILE_IGNORE_NEW_LINES), -25) : [];',
-            'echo "TIPELINE_JSON=" . json_encode(["code" => (int) $argv[1], "before" => $v("composer.lock.before"), "after" => $v("composer.lock"), "audit" => json_decode((string) @file_get_contents("audit-after.json"), true), "log" => implode("\\n", $log)]) . "\\n";',
+            // composer install refuses a plugin allow-plugins doesn't mention (true or false both count),
+            // and --no-plugins above skipped that check, so it's done here.
+            '$rules = (json_decode(file_get_contents("composer.json"), true)["config"]["allow-plugins"] ?? []);',
+            '$decided = function ($n) use ($rules) { if (is_bool($rules)) return true; foreach (array_keys((array) $rules) as $pat) { if (fnmatch($pat, $n)) return true; } return false; };',
+            '$plugins = []; $lock = json_decode(file_get_contents("composer.lock"), true); foreach (array_merge($lock["packages"] ?? [], $lock["packages-dev"] ?? []) as $p) { if (($p["type"] ?? "") === "composer-plugin" && !$decided($p["name"])) $plugins[] = $p["name"]; }',
+            'echo "TIPELINE_JSON=" . json_encode(["code" => (int) $argv[1], "before" => $v("composer.lock.before"), "after" => $v("composer.lock"), "audit" => json_decode((string) @file_get_contents("audit-after.json"), true), "plugins" => $plugins, "log" => implode("\\n", $log)]) . "\\n";',
           ].join('\n');
           const updateCmd = [
             'cd ' + q(plan.remoteDir) + ' || exit 0',
@@ -510,7 +525,17 @@ pipeline:
           const what = mode === 'security' ? 'Security updates' : 'Updates';
           const title = what + ' for ' + plan.host + ': ' + (core ? 'Drupal core ' + core.from + ' → ' + core.to + (updated.length > 1 ? ' and ' + plural(updated.length - 1, 'other package') : '') : plural(updated.length, 'package'));
 
+          // New Composer plugins: composer install stops on them until composer.json decides.
+          const plugins = Array.isArray(data.plugins) ? data.plugins : [];
+          const pluginList = plugins.map((n) => '`' + n + '`').join(', ');
           const body = [
+            ...(plugins.length
+              ? [
+                  '> [!WARNING]',
+                  '> **Before merging:** this update brings ' + (plugins.length === 1 ? 'a Composer plugin' : 'Composer plugins') + ' that composer.json\'s `allow-plugins` doesn\'t mention: ' + pluginList + '. `composer install` refuses ' + (plugins.length === 1 ? 'it' : 'them') + ' until you decide, so a deploy would fail. On this branch, run `composer config allow-plugins.<name> true` (let it run) or `false` (install it without running it) for each, and commit composer.json.',
+                  '',
+                ]
+              : []),
             'Updates composer.lock on `' + plan.base + '`' + (mode === 'security' ? ' for the packages with security advisories' : mode === 'all' ? ' for every package, as far as composer.json allows' : ' for ' + names.join(', ')) + '. Made by Tipeline with `composer update --with-all-dependencies` on ' + plan.sshHost + '; composer.json isn\'t changed.',
             '',
             '### ' + plural(updated.length, 'package') + ' updated',
@@ -529,6 +554,10 @@ pipeline:
             '### After merging',
             '',
             'Deploy as usual: `composer install`, then `drush deploy` (or at least `drush updatedb`), since updates can bring database updates. Tipeline\'s "Drupal: Deploy new code to a site, with rollback" does both and rolls back if something breaks.',
+            '',
+            ...(core && core.from.split('.').slice(0, 2).join('.') !== core.to.split('.').slice(0, 2).join('.')
+              ? ['**A new Drupal minor version:** its database updates can install or change modules and config. Before deploying to production, run `drush updatedb` on a staging or development copy, then `drush config:export`, and commit the exported config to this branch. Otherwise the config import in `drush deploy` undoes those changes (for example, it tries to uninstall a module an update just installed) and the deploy fails.']
+              : ['If `drush updatedb` changes config, export it (`drush config:export`) and commit it before deploying, or the config import in `drush deploy` undoes it.']),
           ].join('\n');
 
           const fixedText = fixed.length ? ', fixes ' + plural(fixed.length, 'advisory'): '';
@@ -541,7 +570,9 @@ pipeline:
             title,
             body,
             commitMessage: title + '\n\ncomposer update ' + (names.length ? names.join(' ') + ' ' : '') + '--with-all-dependencies',
-            headline: plural(updated.length, 'package') + ' updated' + fixedText + leftText,
+            headline: plural(updated.length, 'package') + ' updated' + fixedText + leftText + (plugins.length ? '. Before merging, decide in composer.json\'s allow-plugins about ' + pluginList + ' (opened as a draft)' : ''),
+            plugins,
+            draft: plugins.length > 0,
             noChange: '**' + plan.host + ': nothing to update.** composer update found no newer versions that composer.json allows' + (remaining.length ? '; ' + plural(remaining.length, 'advisory') + ' need a change in composer.json (often a new major version):\n\n' + capped(remaining, advisoryLine).join('\n') : '.'),
           };
         context:
@@ -567,6 +598,11 @@ pipeline:
       params:
         name: remaining
         value: '{= result.remaining =}'
+    - group: variable
+      name: set
+      params:
+        name: newPlugins
+        value: '{= result.plugins =}'
 
     - group: flow
       name: ifConditional
@@ -617,6 +653,16 @@ pipeline:
       params:
         connection: '{= connection =}'
 
+    - group: script
+      name: runScript
+      label: Draft or not
+      params:
+        code: return asked === true || asked === 'true' || needed === true;
+        context:
+          asked: '{= draft =}'
+          needed: '{= result.draft =}'
+      destination: draftPull
+
     - group: github
       name: createBranch
       params:
@@ -643,7 +689,7 @@ pipeline:
         base: '{{ plan.base }}'
         title: '{{ result.title }}'
         body: '{{ result.body }}'
-        draft: '{= draft =}'
+        draft: '{= draftPull =}'
       destination: pull
 
     - group: folder
