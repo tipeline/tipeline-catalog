@@ -444,11 +444,19 @@ plugin's docs examples and every plugin step in every YAML against that action's
   rollbacks) and by the maintainer in the app from a clean `~/.tipeline`, installed from the Local Hub
   (up to date, reject, approve). Not run for real: the approval timeout, and a rollback set off by a broken
   page (Core can't reach `.localhost` sites).
-- Not released yet (2026-12-17, branch `fix/drupal-workflows-ssh-port`): every Drupal workflow takes
+- 2026-12-16 release (by name, catalog https://github.com/tipeline/tipeline-catalog/pull/36 and
+  https://github.com/tipeline/tipeline-catalog/pull/37, hub https://github.com/tipeline/tipeline-hub/pull/28):
+  `drupal-deploy` 1.1.0, `drupal-health-summary` and `drupal-restore-backup` 1.1.3, `drupal-database-backup`,
+  `drupal-files-backup` and `drupal-login-link` 1.1.2, `drupal-config-drift` and `drupal-security-updates`
+  1.0.2. Tested by Claude only, from the CLI, not in the app. Every Drupal workflow takes
   `host:port` in "SSH host", the database backup and restore remove the empty dated folder Drush leaves in
   `~/drush-backups`, and `drupal-deploy` 1.1.0 keeps the newest N before-deploy backups (default 10). Run by
   Claude from the CLI against staging on port 2223: health summary, config drift, security updates, database
-  backup, and a deploy with retention. Not run: files backup (2.4 GB), restore, login link (sends email).
+  backup, and a deploy with retention. Also run on 2026-12-16, the same way: files backup (2.0 GB, no Drive),
+  restore installed from the Local Hub and approved from the CLI (database, files with "Remove files not in the
+  backup", and undoing a database restore with its before-restore file), and login link (unknown address, then
+  a real email to the staging admin). Installing the restore requires a Google Drive plugin even when it doesn't
+  restore from Drive.
 
 ## Open follow-ups
 
@@ -471,6 +479,20 @@ plugin's docs examples and every plugin step in every YAML against that action's
   when that plugin was off and another of the group was on.
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
+- New, not released (2026-12-16, branch `feat/drupal-update-pull-request`): workflow `drupal-update-pull-request`
+  1.0.0. Reads composer.json/composer.lock from GitHub, runs `composer audit` and `composer update -W --no-install`
+  in a temporary folder on the server (no GitHub access needed there), commits composer.lock to
+  `tipeline/drupal-updates-<date>` and opens a PR. Run by Claude from the CLI against staging and the real repo
+  (`jdeg/ticoguide` PR #1: 73 packages, 187 advisories); the "already open" path too. 1.0.1 (messages on
+  `flow.stop`) ran in the app from the Local Hub, "no advisories" path, and is on `hub-release.json`. Not run:
+  "nothing changed", `packages: all` / a list. Composer 2.7 has no `audit --abandoned`.
+- Core bug, found with it: `fileGrantsFor` grants a file param's **real** path (`/private/var/…`), but the plugin
+  opens the path it was given (`/var/…`) and Node's permission check doesn't resolve symlinks, so any plugin file
+  under a symlink (macOS `TMPDIR`, `/tmp`) is refused ("Access to this API has been restricted"). Fix in
+  tipeline `apps/core/src/plugin/PluginHosts.ts`: grant both paths. Workflows keep scratch files in `~/.tipeline/tmp`.
+- Core bug: `flow.stop` with no `params` fails in the app with "Required" (`FlowActions.stop` validates
+  `undefined`; runs from a file pass `{}`, so the CLI misses it). Give every `flow.stop` a `message`;
+  `drupal-update-pull-request` 1.0.1 does. Fix in tipeline: `params ?? {}`.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
