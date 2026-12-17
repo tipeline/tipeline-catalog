@@ -1,0 +1,1213 @@
+version: 1.0.0
+name: 'Drupal: Deploy new code to a site, with rollback'
+description: |
+  Deploys the latest code of a Drupal site's Git branch to its server: backup, maintenance mode, git pull, composer install, drush deploy, checks, and back out of maintenance mode. If anything fails it rolls back on its own: the previous code, packages and database come back. Returns what was deployed (commits, from and to), where the backup is, whether it rolled back, and a summary.
+
+  Steps: it reads what the server has checked out and fetches the branch, then lists the new commits and waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). After approval: a database backup is saved to this computer with "before-deploy" in its name (no backup, no deploy), the site goes into maintenance mode, the code is fast-forwarded to the approved commit (git merge --ff-only, never a merge or a rebase), composer install runs when composer.json or composer.lock changed, then drush deploy (database updates, config import, cache rebuild, deploy hooks). It checks that Drupal still starts, turns maintenance mode off and loads the pages to check. A page that worked before the deploy and fails after it, or any failed step, rolls back: the code goes back to the previous commit, composer install runs again, the database is restored from the backup, caches are rebuilt. Rolled back or not, a failed deploy raises an alert in Tipeline (Needs you) and the run ends as failed; the next good deploy closes the alert.
+
+  It won't deploy when the server's copy has uncommitted changes to tracked files, has commits that aren't on the branch, or isn't on the branch you name: fix those on the server first. Run it from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved.
+
+  Needs the Drush plugin (group drush) from the hub, and Git, Composer and Drush on the site's server; the server must be able to fetch from the remote (a deploy key, for a private repository). The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server: the Git checkout, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the result, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+author: Tipeline
+tags: [drupal, drush, deploy, deployment, release, ship, publish, update, upgrade, git, pull, composer, install, drush-deploy, updatedb, config-import, maintenance, rollback, roll-back, backup, smoke-test, approval, production, ci-cd]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: gitBranch
+      label: Branch
+      description: The Git branch to deploy, e.g. main. Empty = the branch the server has checked out. It must be the branch the server has checked out.
+      value: ''
+      visibility: public
+    - type: string
+      name: gitRemote
+      label: Git remote
+      description: The remote to fetch the branch from, by name or URL, as the server's Git knows it. Empty = origin.
+      value: ''
+      visibility: public
+    - type: boolean
+      name: requireApproval
+      label: Ask for approval
+      description: Wait for someone to approve the deploy after seeing the new commits. Off = deploy straight away, e.g. for a staging site on a schedule.
+      value: true
+      visibility: public
+    - type: string
+      name: composerInstall
+      label: Composer install
+      description: 'auto: run composer install when composer.json or composer.lock changed. always: on every deploy. never: skip it (for sites that commit vendor/).'
+      value: auto
+      visibility: public
+    - type: boolean
+      name: composerDev
+      label: Install dev packages
+      description: Also install the require-dev packages. Off (composer install --no-dev) suits a live site; turn it on for a development site that needs them.
+      value: false
+      visibility: public
+    - type: string
+      name: checkPages
+      label: Pages to check
+      description: Pages loaded before and after the deploy, comma- or newline-separated paths (or full addresses) on the site. A page that worked before and fails after rolls the deploy back. Empty = only check that Drupal starts.
+      value: '/, /user/login'
+      visibility: public
+    - type: boolean
+      name: rollBack
+      label: Roll back on failure
+      description: When the deploy fails, put the previous code, packages and database back. Off = leave the site as it is, in maintenance mode, for you to fix.
+      value: true
+      visibility: public
+    - type: string
+      name: backupFolder
+      label: Backup folder
+      description: Folder on this computer for the before-deploy database backup. Empty = ~/Tipeline/backups/<site>.
+      value: ''
+      visibility: public
+    - type: string
+      name: emailTo
+      label: Email to
+      description: Email address to send the result to, deployed or failed. Empty = no email.
+      value: ''
+      visibility: public
+
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the Git checkout, the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: What was deployed, or what failed and whether it was rolled back.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: status
+      label: Result
+      description: 'deployed, up-to-date, rolled-back, failed (not rolled back, or the rollback failed) or not-started (nothing was changed).'
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: deployedCommit
+      label: Deployed commit
+      description: The commit the site runs now (after a rollback, the previous one).
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: previousCommit
+      label: Previous commit
+      description: The commit the site ran before the deploy.
+      value: ''
+      visibility: public
+      output: true
+    - type: array
+      name: commits
+      label: New commits
+      description: 'The commits the deploy brought (up to 50): short hash, author and message.'
+      value: []
+      visibility: public
+      output: true
+    - type: string
+      name: backup
+      label: Before-deploy backup
+      description: 'Full path of the database backup taken before the deploy. Restore it with "Drupal: Restore a backup" to go back by hand.'
+      value: ''
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: site, value: {}, visibility: private }
+    - { type: object, name: plan, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: preflight, value: {}, visibility: private }
+    - { type: object, name: siteStatus, value: {}, visibility: private }
+    - { type: object, name: job, value: {}, visibility: private }
+    - { type: object, name: decision, value: {}, visibility: private }
+    - { type: object, name: recheck, value: {}, visibility: private }
+    - { type: object, name: dump, value: {}, visibility: private }
+    - { type: object, name: backupFile, value: {}, visibility: private }
+    - { type: object, name: maintenanceBefore, value: {}, visibility: private }
+    - { type: object, name: maintenanceOn, value: {}, visibility: private }
+    - { type: object, name: codeResult, value: {}, visibility: private }
+    - { type: object, name: composerResult, value: {}, visibility: private }
+    - { type: object, name: progress, value: {}, visibility: private }
+    - { type: object, name: deployResult, value: {}, visibility: private }
+    - { type: object, name: statusAfter, value: {}, visibility: private }
+    - { type: object, name: outcome, value: {}, visibility: private }
+    - { type: string, name: pageUrl, value: '', visibility: private }
+    - { type: object, name: pageResult, value: {}, visibility: private }
+    - { type: array, name: pagesBefore, value: [], visibility: private }
+    - { type: array, name: pagesAfter, value: [], visibility: private }
+    - { type: object, name: rbCode, value: {}, visibility: private }
+    - { type: object, name: rbComposer, value: {}, visibility: private }
+    - { type: object, name: rbDropped, value: {}, visibility: private }
+    - { type: object, name: rbImported, value: {}, visibility: private }
+    - { type: object, name: rbCache, value: {}, visibility: private }
+    - { type: object, name: rbStatus, value: {}, visibility: private }
+    - { type: object, name: rollback, value: {}, visibility: private }
+    - { type: object, name: maintenanceAfter, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+          const hostText = pick(input.sshHost, env.sshHost);
+          if (!hostText) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+          const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+          const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshPort,
+            sshUser,
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
+            projectDir,
+          };
+        context:
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
+      destination: site
+
+    - group: script
+      name: runScript
+      label: Work out the plan
+      params:
+        code: |
+          const { url, host, projectDir } = site;
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+
+          // The plugins don't expand "~", so the folder is made absolute here.
+          const homeDir = String(home || userProfile || '').replace(/[\\/]+$/, '');
+          let dir = String(folder || '').trim().replace(/[\\/]+$/, '');
+          if (!dir || dir === '~' || /^~[\\/]/.test(dir)) {
+            if (!homeDir) throw new Error('Couldn\'t find your home folder; set "Backup folder" to a full path.');
+            dir = dir ? homeDir + dir.slice(1) : homeDir + '/Tipeline/backups/' + host;
+          }
+          if (!/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(dir)) {
+            throw new Error('"Backup folder" must be a full path, e.g. ~/Backups/' + host + ', not ' + dir + '.');
+          }
+
+          // Branch and remote end up in shell commands: quoted, and checked so
+          // they can't be read as options.
+          const branch = String(gitBranch || '').trim();
+          if (branch && (!/^[\w./-]+$/.test(branch) || branch.startsWith('-') || branch.includes('..'))) {
+            throw new Error('"Branch" must be a branch name such as main or release/2.0, not ' + branch + '.');
+          }
+          const remote = String(gitRemote || '').trim() || 'origin';
+          if (/\s/.test(remote) || remote.startsWith('-')) {
+            throw new Error('"Git remote" must be a remote name such as origin, or a repository URL, not ' + remote + '.');
+          }
+          const composerMode = String(composerInstall || '').trim().toLowerCase() || 'auto';
+          if (!['auto', 'always', 'never'].includes(composerMode)) {
+            throw new Error('"Composer install" must be auto, always or never, not ' + composerInstall + '.');
+          }
+
+          // Paths become addresses on the site; full addresses are kept as they are.
+          const pages = [...new Set(String(checkPages || '').split(/[\n,]+/).map((p) => p.trim()).filter(Boolean)
+            .map((p) => (/^https?:\/\//i.test(p) ? p : url + (p.startsWith('/') ? '' : '/') + p)))];
+
+          const pad = (n) => String(n).padStart(2, '0');
+          const d = new Date();
+          const stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+          const backupName = host + '-database-' + stamp + '-before-deploy.sql.gz';
+
+          // One command reads everything the decision needs; each line starts
+          // with a TIPELINE_ key so "Work out what's new" can read it back.
+          const preflight = [
+            'cd ' + q(projectDir) + " 2>/dev/null || { echo 'TIPELINE_ERR=nodir'; exit 0; }",
+            "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'TIPELINE_ERR=nogit'; exit 0; }",
+            'cur=$(git symbolic-ref --short -q HEAD); echo "TIPELINE_CURRENT=$cur"',
+            'b=' + q(branch) + '; [ -n "$b" ] || b="$cur"; echo "TIPELINE_BRANCH=$b"',
+            "[ -n \"$b\" ] || { echo 'TIPELINE_ERR=detached'; exit 0; }",
+            'echo "TIPELINE_HEAD=$(git rev-parse HEAD)"',
+            "git status --porcelain --untracked-files=no | sed 's/^/TIPELINE_DIRTY=/'",
+            'if ! out=$(git fetch --quiet ' + q(remote) + ' "refs/heads/$b" 2>&1); then echo \'TIPELINE_ERR=fetch\'; printf \'%s\\n\' "$out" | tail -n 5 | sed \'s/^/TIPELINE_FETCH=/\'; exit 0; fi',
+            't=$(git rev-parse FETCH_HEAD); echo "TIPELINE_TARGET=$t"',
+            'echo "TIPELINE_AHEAD=$(git rev-list --count "$t..HEAD")"',
+            'echo "TIPELINE_BEHIND=$(git rev-list --count "HEAD..$t")"',
+            "git log --no-merges --format='TIPELINE_COMMIT=%h%x09%an%x09%s' -n 50 \"HEAD..$t\"",
+            "git diff --name-only HEAD \"$t\" | sed 's/^/TIPELINE_FILE=/'",
+          ].join('\n');
+
+          const dev = composerDev === true || composerDev === 'true';
+          return {
+            url,
+            host,
+            dir,
+            qDir: q(projectDir),
+            composerCmd: 'COMPOSER_NO_INTERACTION=1 composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader' + (dev ? '' : ' --no-dev') + ' 2>&1',
+            backupName,
+            backupPath: dir + '/' + backupName,
+            branch,
+            remote,
+            composerMode,
+            pages,
+            preflight,
+            startedAt: d.toISOString(),
+            alertKey: 'drupal-deploy:' + host,
+          };
+        context:
+          site: '{= site =}'
+          folder: '{{ backupFolder }}'
+          gitBranch: '{{ gitBranch }}'
+          gitRemote: '{{ gitRemote }}'
+          composerInstall: '{{ composerInstall }}'
+          composerDev: '{= composerDev =}'
+          checkPages: '{{ checkPages }}'
+          home: '{{ _env.HOME }}'
+          userProfile: '{{ _env.USERPROFILE }}'
+      destination: plan
+
+    # Before anything changes: how the pages answer now. A page that already
+    # fails (or can't be reached from this computer) can't fail the deploy.
+    - group: flow
+      name: forEachLoop
+      label: Load the pages before
+      params:
+        iterable: '{= plan.pages =}'
+        currentItem: pageUrl
+        actions:
+          - group: variable
+            name: set
+            params:
+              name: pageResult
+              value: {}
+          - group: http
+            name: request
+            params:
+              url: '{{ pageUrl }}'
+              method: get
+              responseType: text
+              timeout: 30000
+              failOnHttpError: false
+            destination: pageResult
+            onError: continue
+          - group: script
+            name: runScript
+            label: Note the answer
+            params:
+              code: |
+                return [...(Array.isArray(list) ? list : []), { url: pageUrl, status: Number(answer && answer.status) || 0 }];
+              context:
+                list: '{= pagesBefore =}'
+                pageUrl: '{{ pageUrl }}'
+                answer: '{= pageResult =}'
+            destination: pagesBefore
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ site.sshHost }}'
+          port: '{= site.sshPort =}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    - group: ssh
+      name: exec
+      label: Read the server's code and fetch the branch
+      params:
+        connection: '{= connection =}'
+        command: '{= plan.preflight =}'
+      destination: preflight
+      onError: continue
+
+    - group: drush
+      name: status
+      label: Read the site
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
+      destination: siteStatus
+      onError: continue
+
+    # Closed before the approval: a paused run doesn't keep its connection.
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: script
+      name: runScript
+      label: Work out what's new
+      params:
+        code: |
+          const lines = String((preflight && preflight.stdout) || '').split('\n');
+          const one = (key) => { const l = lines.find((x) => x.startsWith('TIPELINE_' + key + '=')); return l ? l.slice(key.length + 10).trim() : ''; };
+          const all = (key) => lines.filter((x) => x.startsWith('TIPELINE_' + key + '=')).map((x) => x.slice(key.length + 10));
+          const fail = (error) => ({ ok: false, error: error + ' Nothing was changed.' });
+
+          if (!preflight || typeof preflight.stdout !== 'string') return fail('Couldn\'t run Git on the server; the "Read the server\'s code" step shows why.');
+          const err = one('ERR');
+          if (err === 'nodir') return fail('The project folder ' + site.projectDir + ' doesn\'t exist on the server.');
+          if (err === 'nogit') return fail(site.projectDir + ' on the server isn\'t a Git checkout (or Git isn\'t installed there), so there\'s nothing to pull.');
+          if (err === 'detached') return fail('The server\'s checkout isn\'t on a branch (detached HEAD). Check out the branch to deploy on the server, or set "Branch".');
+          if (err === 'fetch') return fail('Couldn\'t fetch ' + one('BRANCH') + ' from ' + plan.remote + ': ' + all('FETCH').join(' ').trim() + ' Check that the branch exists and that the server can reach the repository (a deploy key, for a private one).');
+          if (!siteStatus || !siteStatus.root) return fail('Drush couldn\'t read the site. Check the SSH settings and the project folder; the "Read the site" step shows Drush\'s error.');
+
+          const current = one('CURRENT');
+          const branch = one('BRANCH');
+          if (plan.branch && current !== plan.branch) {
+            return fail('The server has ' + (current || 'no branch') + ' checked out, not ' + plan.branch + '. Check out ' + plan.branch + ' on the server first, or leave "Branch" empty to deploy ' + (current || 'it') + '.');
+          }
+          const dirty = all('DIRTY').map((l) => l.trim()).filter(Boolean);
+          if (dirty.length) {
+            return fail('The server\'s copy has uncommitted changes to ' + dirty.length + ' tracked file' + (dirty.length === 1 ? '' : 's') + ' (' +
+              dirty.slice(0, 5).map((l) => l.replace(/^\S+\s+/, '')).join(', ') + (dirty.length > 5 ? ', …' : '') + '), which a deploy would mix with the new code. Commit, stash or discard them on the server first.');
+          }
+          const ahead = Number(one('AHEAD')) || 0;
+          if (ahead > 0) {
+            return fail('The server\'s ' + branch + ' has ' + ahead + ' commit' + (ahead === 1 ? '' : 's') + ' that ' + plan.remote + '/' + branch + ' doesn\'t, so it can\'t be fast-forwarded. Push them or reset the server\'s copy first.');
+          }
+
+          const head = one('HEAD');
+          const target = one('TARGET');
+          const behind = Number(one('BEHIND')) || 0;
+          const commits = all('COMMIT').map((l) => { const [hash, author, ...msg] = l.split('\t'); return { hash, author, message: msg.join('\t') }; });
+          const files = all('FILE').map((f) => f.trim()).filter(Boolean);
+          const composerChanged = files.some((f) => f === 'composer.json' || f === 'composer.lock');
+          const runComposer = plan.composerMode === 'always' || (plan.composerMode === 'auto' && composerChanged);
+          const configChanged = files.filter((f) => /(^|\/)config\/.+\.yml$/.test(f)).length;
+          const hooks = files.filter((f) => /\.(install|post_update\.php|deploy\.php)$/.test(f)).length;
+
+          const short = (h) => String(h).slice(0, 8);
+          const list = commits.slice(0, 20).map((c) => '• ' + c.hash + ' ' + c.message + ' (' + c.author + ')');
+          const details = [
+            'Deploys ' + branch + ' to ' + plan.url + ': ' + behind + ' new commit' + (behind === 1 ? '' : 's') + ', ' + short(head) + ' → ' + short(target) + '.',
+            '',
+            ...list,
+            ...(behind > list.length ? ['• … and ' + (behind - list.length) + ' more'] : []),
+            '',
+            files.length + ' file' + (files.length === 1 ? '' : 's') + ' changed' +
+              (configChanged ? ', ' + configChanged + ' configuration file' + (configChanged === 1 ? '' : 's') : '') +
+              (hooks ? ', ' + hooks + ' with update or deploy hooks' : '') + '.',
+            runComposer ? 'composer install runs' + (composerChanged ? ' (composer.json or composer.lock changed).' : '.') : 'composer install doesn\'t run' + (plan.composerMode === 'never' ? ' ("Composer install" is never).' : ': composer.json and composer.lock didn\'t change.'),
+            '',
+            'First the database is backed up to ' + plan.backupPath + ', then the site is in maintenance mode while the code, packages and drush deploy run.' +
+              (rollBack ? ' If anything fails, the previous code, packages and database are put back.' : ' "Roll back on failure" is off: if anything fails, the site stays in maintenance mode for you to fix.'),
+          ].join('\n');
+
+          return {
+            ok: true,
+            upToDate: behind === 0,
+            branch,
+            head,
+            target,
+            behind,
+            commits,
+            files,
+            runComposer,
+            title: 'Deploy ' + behind + ' new commit' + (behind === 1 ? '' : 's') + ' of ' + branch + ' to ' + plan.host + '?',
+            details,
+          };
+        context:
+          site: '{= site =}'
+          plan: '{= plan =}'
+          preflight: '{= preflight =}'
+          siteStatus: '{= siteStatus =}'
+          rollBack: '{= rollBack =}'
+      destination: job
+
+    - group: flow
+      name: ifConditional
+      label: Can't deploy
+      params:
+        firstOperand: '{= job.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: not-started
+          - group: variable
+            name: set
+            params:
+              name: summary
+              value: '**Didn''t deploy to {{ plan.host }}.** {{ job.error }}'
+          - group: flow
+            name: fail
+            params:
+              message: '{{ job.error }}'
+
+    - group: flow
+      name: ifConditional
+      label: Already up to date
+      params:
+        firstOperand: '{= job.upToDate =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: up-to-date
+          - group: variable
+            name: set
+            params:
+              name: deployedCommit
+              value: '{{ job.head }}'
+          - group: variable
+            name: set
+            params:
+              name: previousCommit
+              value: '{{ job.head }}'
+          - group: variable
+            name: set
+            params:
+              name: summary
+              value: '**{{ plan.host }}** already runs the latest {{ job.branch }} ({{ job.head | slice: 0, 8 }}); nothing to deploy.'
+          - group: flow
+            name: stop
+            params:
+              message: 'Already up to date: nothing to deploy.'
+
+    # Rejected, or nobody decides in 24 hours: the run ends as canceled here.
+    - group: flow
+      name: ifConditional
+      label: Ask for approval
+      params:
+        firstOperand: '{= requireApproval =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: approval
+            name: request
+            params:
+              title: '{{ job.title }}'
+              details: '{{ job.details }}'
+              timeout: 24h
+              onTimeout: reject
+            destination: decision
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ site.sshHost }}'
+          port: '{= site.sshPort =}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    # From here on every step carries on when it fails, so the connection is
+    # always closed and the site never left half-done; the checks decide.
+
+    # The approval may have taken hours: deploy only what was approved, onto
+    # what was checked.
+    - group: ssh
+      name: exec
+      label: Check nothing changed since
+      params:
+        connection: '{= connection =}'
+        command: "cd {{ plan.qDir }} && test \"$(git rev-parse HEAD)\" = '{{ job.head }}' && test -z \"$(git status --porcelain --untracked-files=no)\" && git merge-base --is-ancestor HEAD '{{ job.target }}'"
+      destination: recheck
+      onError: continue
+
+    - group: flow
+      name: ifConditional
+      label: Something changed
+      params:
+        firstOperand: '{{ recheck.code }}'
+        compareAs: string
+        operator: neq
+        secondOperand: '0'
+        actions:
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: not-started
+          - group: flow
+            name: fail
+            params:
+              message: "The server's copy of {{ plan.host }} changed since the deploy was checked (another deploy, or uncommitted changes), so the approved deploy no longer applies. Nothing was changed; run the workflow again."
+
+    # 1. Back up the database. The dump stays on the server until the end, for
+    # a rollback; the copy on this computer is for restoring by hand.
+    - group: drush
+      name: sqlDump
+      label: Dump the database
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
+        gzip: true
+        skipCacheTables: true
+      destination: dump
+      onError: continue
+
+    - group: drush
+      name: download
+      label: Download the backup
+      params:
+        connection: '{= connection =}'
+        remotePath: '{{ dump.path }}'
+        localPath: '{{ plan.backupPath }}'
+      destination: backupFile
+      onError: continue
+
+    - group: flow
+      name: ifConditional
+      label: The backup failed
+      params:
+        firstOperand: '{{ backupFile.path }}'
+        compareAs: string
+        operator: empty
+        actions:
+          - group: ssh
+            name: exec
+            label: Delete the dump from the server
+            params:
+              connection: '{= connection =}'
+              command: "rm -f '{{ dump.path }}'; rmdir \"$(dirname '{{ dump.path }}')\" 2>/dev/null; true"
+            onError: continue
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: not-started
+          - group: flow
+            name: fail
+            params:
+              message: "Couldn't back up the database of {{ plan.host }}, so nothing was deployed. The \"Dump the database\" and \"Download the backup\" steps show why."
+
+    # 2. Maintenance mode, remembering whether it was already on.
+    - group: drush
+      name: maintenanceMode
+      label: Was maintenance mode on
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
+        mode: status
+      destination: maintenanceBefore
+      onError: continue
+
+    - group: drush
+      name: maintenanceMode
+      label: Turn maintenance mode on
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
+        mode: 'on'
+      destination: maintenanceOn
+      onError: continue
+
+    - group: flow
+      name: ifConditional
+      label: Maintenance mode failed
+      params:
+        firstOperand: '{= maintenanceOn.maintenanceMode =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: ssh
+            name: exec
+            label: Delete the dump from the server
+            params:
+              connection: '{= connection =}'
+              command: "rm -f '{{ dump.path }}'; rmdir \"$(dirname '{{ dump.path }}')\" 2>/dev/null; true"
+            onError: continue
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: not-started
+          - group: flow
+            name: fail
+            params:
+              message: "Couldn't turn maintenance mode on for {{ plan.host }}, so nothing was deployed. The \"Turn maintenance mode on\" step shows Drush's error. The database backup is at {{ backupFile.path }}."
+
+    # 3. The code: a fast-forward to the approved commit, then the packages.
+    - group: ssh
+      name: exec
+      label: Update the code
+      params:
+        connection: '{= connection =}'
+        command: "cd {{ plan.qDir }} && git merge --ff-only --quiet '{{ job.target }}' 2>&1"
+      destination: codeResult
+      onError: continue
+
+    - group: flow
+      name: ifConditional
+      label: Install the packages
+      params:
+        firstOperand: '{{ codeResult.code }}'
+        compareAs: string
+        operator: eq
+        secondOperand: '0'
+        actions:
+          - group: flow
+            name: ifConditional
+            label: composer.json or composer.lock changed
+            params:
+              firstOperand: '{= job.runComposer =}'
+              compareAs: boolean
+              operator: isTrue
+              actions:
+                - group: ssh
+                  name: exec
+                  label: Run composer install
+                  params:
+                    connection: '{= connection =}'
+                    command: "cd {{ plan.qDir }} && {{ plan.composerCmd }}"
+                  destination: composerResult
+                  onError: continue
+
+    - group: script
+      name: runScript
+      label: Ready for drush deploy
+      params:
+        code: |
+          const codeOk = Boolean(codeResult && codeResult.code === 0);
+          const composerOk = !runComposer || Boolean(composerResult && composerResult.code === 0);
+          return { codeOk, composerOk, ready: codeOk && composerOk };
+        context:
+          codeResult: '{= codeResult =}'
+          composerResult: '{= composerResult =}'
+          runComposer: '{= job.runComposer =}'
+      destination: progress
+
+    # 4. drush deploy: database updates, config import, cache rebuild, deploy hooks.
+    - group: flow
+      name: ifConditional
+      label: Run drush deploy
+      params:
+        firstOperand: '{= progress.ready =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: drush
+            name: deploy
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+            destination: deployResult
+            onError: continue
+          - group: drush
+            name: status
+            label: Check that Drupal starts
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+            destination: statusAfter
+            onError: continue
+
+    - group: script
+      name: runScript
+      label: Did the deploy work
+      params:
+        code: |
+          // The end of a command's output, without the usage text Composer prints after an error.
+          const tail = (r) => {
+            const lines = String((r && (r.stderr || r.stdout || r.output)) || '').split('\n');
+            const usage = lines.findIndex((l) => /^\s*[a-z:-]+ \[--/.test(l));
+            const said = (usage >= 0 ? lines.slice(0, usage) : lines).map((l) => l.trim()).filter(Boolean);
+            const text = said.slice(-6).join(' ');
+            return text.length > 400 ? '…' + text.slice(-400) : text;
+          };
+          if (!progress.codeOk) return { ok: false, step: 'code', error: 'Updating the code failed: ' + (tail(codeResult) || 'see the "Update the code" step.') };
+          if (!progress.composerOk) return { ok: false, step: 'composer', error: 'composer install failed: ' + (tail(composerResult) || 'see the "Run composer install" step.') };
+          if (!deployResult || deployResult.ok !== true) return { ok: false, step: 'deploy', error: 'drush deploy failed; the "drush deploy" step shows Drush\'s error.' };
+          if (!statusAfter || !/success/i.test(String(statusAfter.bootstrap || ''))) return { ok: false, step: 'status', error: 'After drush deploy, Drupal doesn\'t start (drush status: ' + ((statusAfter && statusAfter.bootstrap) || 'no answer') + ').' };
+          return { ok: true, step: '' };
+        context:
+          progress: '{= progress =}'
+          codeResult: '{= codeResult =}'
+          composerResult: '{= composerResult =}'
+          deployResult: '{= deployResult =}'
+          statusAfter: '{= statusAfter =}'
+      destination: outcome
+
+    # 5. Out of maintenance mode (unless it was on before), then the pages.
+    - group: flow
+      name: ifConditional
+      label: Deployed
+      params:
+        firstOperand: '{= outcome.ok =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: flow
+            name: ifConditional
+            label: Turn maintenance mode off
+            params:
+              firstOperand: '{= maintenanceBefore.maintenanceMode =}'
+              compareAs: boolean
+              operator: isFalse
+              actions:
+                - group: drush
+                  name: maintenanceMode
+                  label: Turn maintenance mode off
+                  params:
+                    connection: '{= connection =}'
+                    projectDir: '{{ site.projectDir }}'
+                    uri: '{{ site.url }}'
+                    mode: 'off'
+                  onError: continue
+          - group: flow
+            name: forEachLoop
+            label: Load the pages after
+            params:
+              iterable: '{= plan.pages =}'
+              currentItem: pageUrl
+              actions:
+                - group: variable
+                  name: set
+                  params:
+                    name: pageResult
+                    value: {}
+                - group: http
+                  name: request
+                  params:
+                    url: '{{ pageUrl }}'
+                    method: get
+                    responseType: text
+                    timeout: 30000
+                    failOnHttpError: false
+                  destination: pageResult
+                  onError: continue
+                - group: script
+                  name: runScript
+                  label: Note the answer
+                  params:
+                    code: |
+                      return [...(Array.isArray(list) ? list : []), { url: pageUrl, status: Number(answer && answer.status) || 0 }];
+                    context:
+                      list: '{= pagesAfter =}'
+                      pageUrl: '{{ pageUrl }}'
+                      answer: '{= pageResult =}'
+                  destination: pagesAfter
+          - group: script
+            name: runScript
+            label: Compare the pages
+            params:
+              code: |
+                // Only a page that answered fine before and doesn't now counts: one
+                // that already failed, or that this computer can't reach, says
+                // nothing about the deploy.
+                const good = (s) => s >= 200 && s < 400;
+                const before = new Map((Array.isArray(pagesBefore) ? pagesBefore : []).map((p) => [p.url, p.status]));
+                const broken = (Array.isArray(pagesAfter) ? pagesAfter : []).filter((p) => good(before.get(p.url)) && !good(p.status));
+                if (broken.length) {
+                  return { ok: false, step: 'pages', error: 'After the deploy, ' + broken.map((p) => p.url + ' answers ' + (p.status || 'nothing') + ' (it answered ' + before.get(p.url) + ' before)').join('; ') + '.' };
+                }
+                return outcome;
+              context:
+                outcome: '{= outcome =}'
+                pagesBefore: '{= pagesBefore =}'
+                pagesAfter: '{= pagesAfter =}'
+            destination: outcome
+
+    # 6. Roll back: the code, the packages, then the database once drush
+    # deploy may have changed it.
+    - group: flow
+      name: ifConditional
+      label: Roll back
+      params:
+        firstOperand: '{% if outcome.ok == false and rollBack %}yes{% endif %}'
+        compareAs: string
+        operator: eq
+        secondOperand: 'yes'
+        actions:
+          - group: drush
+            name: maintenanceMode
+            label: Turn maintenance mode back on
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+              mode: 'on'
+            onError: continue
+          - group: flow
+            name: ifConditional
+            label: The code was updated
+            params:
+              firstOperand: '{= progress.codeOk =}'
+              compareAs: boolean
+              operator: isTrue
+              actions:
+                - group: ssh
+                  name: exec
+                  label: Put the previous code back
+                  params:
+                    connection: '{= connection =}'
+                    command: "cd {{ plan.qDir }} && git reset --keep '{{ job.head }}' 2>&1"
+                  destination: rbCode
+                  onError: continue
+                - group: flow
+                  name: ifConditional
+                  label: The packages were installed
+                  params:
+                    firstOperand: '{= job.runComposer =}'
+                    compareAs: boolean
+                    operator: isTrue
+                    actions:
+                      - group: ssh
+                        name: exec
+                        label: Put the previous packages back
+                        params:
+                          connection: '{= connection =}'
+                          command: "cd {{ plan.qDir }} && {{ plan.composerCmd }}"
+                        destination: rbComposer
+                        onError: continue
+          # drush deploy ran (even half): its database updates and config
+          # import can't be undone one by one, so the backup goes back in.
+          - group: flow
+            name: ifConditional
+            label: drush deploy ran
+            params:
+              firstOperand: '{= progress.ready =}'
+              compareAs: boolean
+              operator: isTrue
+              actions:
+                - group: drush
+                  name: run
+                  label: Drop the current tables
+                  params:
+                    connection: '{= connection =}'
+                    projectDir: '{{ site.projectDir }}'
+                    uri: '{{ site.url }}'
+                    command: 'sql:drop'
+                    yes: true
+                  destination: rbDropped
+                  onError: continue
+                - group: drush
+                  name: run
+                  label: Import the backup
+                  params:
+                    connection: '{= connection =}'
+                    projectDir: '{{ site.projectDir }}'
+                    uri: '{{ site.url }}'
+                    command: 'sql:query'
+                    args: '--file={{ dump.path }}'
+                  destination: rbImported
+                  onError: continue
+          - group: drush
+            name: cacheRebuild
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+            destination: rbCache
+            onError: continue
+          - group: drush
+            name: status
+            label: Check that Drupal starts again
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+            destination: rbStatus
+            onError: continue
+          - group: script
+            name: runScript
+            label: Did the rollback work
+            params:
+              code: |
+                const codeBack = !progress.codeOk || Boolean(rbCode && rbCode.code === 0 && (!runComposer || (rbComposer && rbComposer.code === 0)));
+                // drush.run fails on a non-zero exit, so a result means it worked.
+                const dbBack = !progress.ready || Boolean(rbImported && typeof rbImported.stdout === 'string');
+                const startsAgain = Boolean(rbStatus && /success/i.test(String(rbStatus.bootstrap || '')));
+                const ok = codeBack && dbBack && startsAgain;
+                // Out of maintenance mode only when everything came back, and it wasn't on before.
+                return { codeBack, dbBack, startsAgain, ok, maintenanceOff: ok && maintenanceBefore && maintenanceBefore.maintenanceMode === false };
+              context:
+                progress: '{= progress =}'
+                runComposer: '{= job.runComposer =}'
+                rbCode: '{= rbCode =}'
+                rbComposer: '{= rbComposer =}'
+                rbImported: '{= rbImported =}'
+                rbStatus: '{= rbStatus =}'
+                maintenanceBefore: '{= maintenanceBefore =}'
+            destination: rollback
+          - group: flow
+            name: ifConditional
+            label: Everything came back
+            params:
+              firstOperand: '{= rollback.maintenanceOff =}'
+              compareAs: boolean
+              operator: isTrue
+              actions:
+                - group: drush
+                  name: maintenanceMode
+                  label: Turn maintenance mode off
+                  params:
+                    connection: '{= connection =}'
+                    projectDir: '{{ site.projectDir }}'
+                    uri: '{{ site.url }}'
+                    mode: 'off'
+                  onError: continue
+
+    # Drush unzips a .gz given to sql:query --file in place (x.sql.gz becomes
+    # x.sql), so both names go, then the dated folder sql:dump made for it.
+    - group: ssh
+      name: exec
+      label: Delete the dump from the server
+      params:
+        connection: '{= connection =}'
+        command: "rm -f '{{ dump.path }}' '{{ dump.path | remove_last: '.gz' }}'; rmdir \"$(dirname '{{ dump.path }}')\" 2>/dev/null; true"
+      onError: continue
+
+    - group: drush
+      name: maintenanceMode
+      label: Is maintenance mode on
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
+        mode: status
+      destination: maintenanceAfter
+      onError: continue
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const short = (h) => String(h || '').slice(0, 8);
+          const began = new Date((decision && decision.decidedAt) || plan.startedAt);
+          const seconds = Math.max(0, Math.round((Date.now() - began) / 1000));
+          const n = job.behind;
+          const commitsLine = n + ' commit' + (n === 1 ? '' : 's') + ' of ' + job.branch + ', ' + short(job.head) + ' → ' + short(job.target);
+          const approved = decision && decision.decidedBy ? ', approved by ' + decision.decidedBy : '';
+          const stillInMaintenance = Boolean(maintenance && maintenance.maintenanceMode) && !(maintenanceBefore && maintenanceBefore.maintenanceMode);
+          const unreachable = (Array.isArray(pagesBefore) ? pagesBefore : []).filter((p) => !(p.status >= 200 && p.status < 400));
+          const pagesNote = unreachable.length
+            ? 'Not checked, as they didn\'t answer before the deploy either: ' + unreachable.map((p) => p.url + ' (' + (p.status || 'unreachable from this computer') + ')').join(', ') + '.'
+            : '';
+
+          if (outcome.ok) {
+            return {
+              ok: true,
+              status: 'deployed',
+              deployedCommit: job.target,
+              title: 'Deployed to ' + plan.host,
+              subject: 'Deployed ' + n + ' commit' + (n === 1 ? '' : 's') + ' to ' + plan.host,
+              summary: [
+                'Deployed ' + commitsLine + ' to **' + plan.host + '** in ' + seconds + ' s' + approved + '.',
+                job.runComposer ? 'composer install ran.' : '',
+                stillInMaintenance ? '⚠️ Turning maintenance mode off failed: the site is still in maintenance mode.' : '',
+                pagesNote,
+                'The database before the deploy is backed up at ' + backupFile.path + '.',
+              ].filter(Boolean).join('\n'),
+            };
+          }
+
+          const { codeBack, dbBack, startsAgain } = rollback || {};
+          const rolledBack = Boolean(rollBack && rollback && rollback.ok);
+          const failedLine = '**Deploying ' + commitsLine + ' to ' + plan.host + ' failed.** ' + outcome.error;
+          let lines;
+          if (!rollBack) {
+            lines = [failedLine, '"Roll back on failure" is off, so the site was left as it is' + (stillInMaintenance ? ', in maintenance mode' : '') + '. Fix it on the server, or restore ' + backupFile.path + ' and reset the code to ' + short(job.head) + '.'];
+          } else if (rolledBack) {
+            lines = [failedLine, 'Rolled back: the site runs ' + short(job.head) + ' again' + (progress.ready ? ', with the database from before the deploy' : ' (the database wasn\'t touched)') + '.' + (stillInMaintenance ? ' ⚠️ It is still in maintenance mode.' : '')];
+          } else {
+            const what = [!codeBack ? 'the code (git reset --keep ' + short(job.head) + (job.runComposer ? ', then composer install' : '') + ')' : '', !dbBack ? 'the database (restore ' + backupFile.path + ' with "Drupal: Restore a backup")' : '', codeBack && dbBack && !startsAgain ? 'Drupal doesn\'t start after the rollback' : ''].filter(Boolean);
+            lines = [failedLine, '⚠️ **The rollback didn\'t finish**: ' + what.join('; ') + '. The site is ' + (stillInMaintenance ? 'in maintenance mode' : 'possibly broken') + '; fix it by hand. The "Roll back" steps show why.'];
+          }
+          return {
+            ok: false,
+            status: rolledBack ? 'rolled-back' : 'failed',
+            deployedCommit: rolledBack || !progress.codeOk ? job.head : job.target,
+            title: (rolledBack ? 'Deploy to ' + plan.host + ' failed and was rolled back' : 'Deploy to ' + plan.host + ' failed'),
+            subject: (rolledBack ? 'Deploy to ' + plan.host + ' failed, rolled back' : 'Deploy to ' + plan.host + ' failed, needs you'),
+            error: lines.map((l) => l.replace(/\*\*/g, '')).join(' '),
+            summary: [...lines, pagesNote, 'The database before the deploy is backed up at ' + backupFile.path + '.'].filter(Boolean).join('\n'),
+          };
+        context:
+          plan: '{= plan =}'
+          job: '{= job =}'
+          decision: '{= decision =}'
+          backupFile: '{= backupFile =}'
+          progress: '{= progress =}'
+          outcome: '{= outcome =}'
+          pagesBefore: '{= pagesBefore =}'
+          maintenanceBefore: '{= maintenanceBefore =}'
+          maintenance: '{= maintenanceAfter =}'
+          rollback: '{= rollback =}'
+          rollBack: '{= rollBack =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: status
+        value: '{{ result.status }}'
+    - group: variable
+      name: set
+      params:
+        name: deployedCommit
+        value: '{{ result.deployedCommit }}'
+    - group: variable
+      name: set
+      params:
+        name: previousCommit
+        value: '{{ job.head }}'
+    - group: variable
+      name: set
+      params:
+        name: commits
+        value: '{= job.commits =}'
+    - group: variable
+      name: set
+      params:
+        name: backup
+        value: '{{ backupFile.path }}'
+
+    # One open alert per site: a failed deploy raises it, the next good one closes it.
+    - group: flow
+      name: ifConditional
+      label: Raise or close the alert
+      params:
+        firstOperand: '{= result.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: critical
+              key: '{{ plan.alertKey }}'
+    - group: flow
+      name: elseConditional
+      label: Deployed
+      params:
+        actions:
+          - group: alert
+            name: resolve
+            params:
+              key: '{{ plan.alertKey }}'
+
+    - group: flow
+      name: ifConditional
+      label: Email the result
+      params:
+        firstOperand: '{{ emailTo }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: email
+            name: send
+            params:
+              host: '{{ _env.SMTP_HOST }}'
+              port: '{{ _env.SMTP_PORT }}'
+              user: '{{ _env.SMTP_USER }}'
+              pass: '{{ _env.SMTP_PASS }}'
+              from: '{{ _env.SMTP_FROM }}'
+              to: '{{ emailTo }}'
+              subject: '{{ result.subject }}'
+              text: '{{ summary }}'
+            onError: continue
+
+    - group: flow
+      name: ifConditional
+      label: The deploy failed
+      params:
+        firstOperand: '{= result.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: flow
+            name: fail
+            params:
+              message: '{{ result.error }}'

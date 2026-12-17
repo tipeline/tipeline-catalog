@@ -1,4 +1,12 @@
 changelog:
+  - version: 1.0.6
+    date: 2026-12-16
+    notes: >-
+      Site status no longer includes the database password, which used to end up in the run history.
+  - version: 1.0.5
+    date: 2026-12-16
+    notes: >-
+      Maintenance mode works with Drush 13.7: it used to report the site as out of maintenance mode even right after turning it on, because Drush 13.7 prints the setting differently.
   - version: 1.0.4
     date: 2026-12-15
     notes: >-
