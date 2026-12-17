@@ -444,11 +444,19 @@ plugin's docs examples and every plugin step in every YAML against that action's
   rollbacks) and by the maintainer in the app from a clean `~/.tipeline`, installed from the Local Hub
   (up to date, reject, approve). Not run for real: the approval timeout, and a rollback set off by a broken
   page (Core can't reach `.localhost` sites).
-- Not released yet (2026-12-17, branch `fix/drupal-workflows-ssh-port`): every Drupal workflow takes
+- 2026-12-16 release (by name, catalog https://github.com/tipeline/tipeline-catalog/pull/36 and
+  https://github.com/tipeline/tipeline-catalog/pull/37, hub https://github.com/tipeline/tipeline-hub/pull/28):
+  `drupal-deploy` 1.1.0, `drupal-health-summary` and `drupal-restore-backup` 1.1.3, `drupal-database-backup`,
+  `drupal-files-backup` and `drupal-login-link` 1.1.2, `drupal-config-drift` and `drupal-security-updates`
+  1.0.2. Tested by Claude only, from the CLI, not in the app. Every Drupal workflow takes
   `host:port` in "SSH host", the database backup and restore remove the empty dated folder Drush leaves in
   `~/drush-backups`, and `drupal-deploy` 1.1.0 keeps the newest N before-deploy backups (default 10). Run by
   Claude from the CLI against staging on port 2223: health summary, config drift, security updates, database
-  backup, and a deploy with retention. Not run: files backup (2.4 GB), restore, login link (sends email).
+  backup, and a deploy with retention. Also run on 2026-12-16, the same way: files backup (2.0 GB, no Drive),
+  restore installed from the Local Hub and approved from the CLI (database, files with "Remove files not in the
+  backup", and undoing a database restore with its before-restore file), and login link (unknown address, then
+  a real email to the staging admin). Installing the restore requires a Google Drive plugin even when it doesn't
+  restore from Drive.
 
 ## Open follow-ups
 
