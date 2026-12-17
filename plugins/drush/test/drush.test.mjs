@@ -41,6 +41,13 @@ test('commands run in the project folder with vendor/bin/drush, quoted', async (
   assert.equal(result['drupal-version'], '11.1.0');
 });
 
+test('status leaves out the database password', async () => {
+  const connection = fakeConnection(() => ({ stdout: '{"drupal-version":"11.1.0","db-username":"drupal","db-password":"s3cret"}' }));
+  const result = await actions.status(remote(connection));
+  assert.equal(result['db-username'], 'drupal');
+  assert.equal('db-password' in result, false);
+});
+
 test('alias, uri and a custom drush command go in the right places', async () => {
   const connection = fakeConnection();
   await actions.cacheRebuild({ connection, alias: '@prod', uri: 'https://example.com', drushPath: 'ddev drush' });
@@ -113,6 +120,15 @@ test('maintenanceMode sets the state and reads it back; bare YAML on/off works',
   assert.match(connection.commands[0], /state:set system.maintenance_mode 1 --input-format=integer/);
   assert.deepEqual(result, { maintenanceMode: true });
   await assert.rejects(actions.maintenanceMode(remote(connection, { mode: 'maybe' })), /on, off or status/);
+});
+
+test('maintenanceMode reads the object Drush 13.7 prints', async () => {
+  const on = fakeConnection((cmd) => (cmd.includes('state:get') ? { stdout: '{\n    "system.maintenance_mode": 1\n}' } : {}));
+  assert.deepEqual(await actions.maintenanceMode(remote(on, { mode: 'on' })), { maintenanceMode: true });
+  const off = fakeConnection((cmd) => (cmd.includes('state:get') ? { stdout: '{"system.maintenance_mode": 0}' } : {}));
+  assert.deepEqual(await actions.maintenanceMode(remote(off, { mode: 'status' })), { maintenanceMode: false });
+  const unset = fakeConnection((cmd) => (cmd.includes('state:get') ? { stdout: '{"system.maintenance_mode": null}' } : {}));
+  assert.deepEqual(await actions.maintenanceMode(remote(unset, { mode: 'status' })), { maintenanceMode: false });
 });
 
 const LOCK = JSON.stringify({

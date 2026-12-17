@@ -403,7 +403,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 26 hub workflows, listed in README.md. No
+- 23 plugins (versions in each `index.mjs`) and 27 hub workflows, listed in README.md. No
   apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations), `slack` (1.1.0, first released 2026-12-12, with a setup guide and app manifest), `github` (1.1.0, first released 2026-12-14, 42 actions with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
@@ -425,14 +425,25 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `download` into an existing folder, which failed under plugin permissions. Tested against a
   local copy of the maintainer's site by Claude from the CLI and by the maintainer in the app,
   installed from the Local Hub (database backup: three runs with Google Drive retention).
-- **Tested 2026-12-15, ready to release** (not on hub.tipeline.com yet): `drupal-restore-backup` and
-  `drupal-health-summary` 1.1.2, `drupal-files-backup` and `drupal-login-link` 1.1.1 (site inputs,
-  "~" key paths; files backup keeps the newest N), `drupal-database-backup` 1.1.1,
-  `drupal-config-drift` and `drupal-security-updates` 1.0.1, and the folder fix in `drush` 1.0.4,
-  `google-drive`/`google-docs` 1.0.2, `github` 1.1.1, `telegram` 1.1.2 (`onedrive` 1.0.2 has it too but isn't released; only drush ran
-  for real; the other five are unit-tested). The maintainer ran every Drupal workflow in the app against
-  the Docker dev site, installed from the Local Hub. Until they're released, publish by name, not a full
-  `publish:hub`.
+- 2026-12-15 evening release (by name): the folder fix in `drush` 1.0.4, `google-drive` and
+  `google-docs` 1.0.2, `github` 1.1.1, `telegram` 1.1.2 (only drush ran for real; `onedrive` 1.0.2 has
+  it too but isn't released), and the Drupal workflows `drupal-restore-backup` and
+  `drupal-health-summary` 1.1.2, `drupal-files-backup`, `drupal-login-link` and
+  `drupal-database-backup` 1.1.1, `drupal-config-drift` and `drupal-security-updates` 1.0.1 (site
+  inputs, "~" key paths). The maintainer ran every Drupal workflow in the app against a Docker dev site,
+  installed from the Local Hub. Everything on `hub-release.json` is now at its repo version, so a full
+  `publish:hub` is fine again (its dry run flags `discord`, `gmail` and `slack` as changed at the same
+  version, but the files in their zips match the hub's; only the packing differs). Needs tipeline's plugin update check fix (PR #33) in a Core release, or
+  Core holds these plugin updates back as breaking.
+- **Tested 2026-12-16, ready to release** (not on hub.tipeline.com yet): the new workflow `drupal-deploy`
+  1.0.0 (fast-forward deploy with approval, database backup, maintenance mode, `drush deploy`, page checks,
+  and rollback of code, packages and database) and `drush` 1.0.6 (maintenance mode read right on Drush 13.7,
+  where it always said "off"; `status` drops `db-password`, which ended up in run history). Tested against
+  the Docker staging site (`stage.tico-guide.drt`, SSH on 127.0.0.1:2223, a local bare repo as the remote):
+  by Claude from the CLI (refusals, backup failure, deploy, up to date, composer and `drush deploy`
+  rollbacks) and by the maintainer in the app from a clean `~/.tipeline`, installed from the Local Hub
+  (up to date, reject, approve). Not run for real: the approval timeout, and a rollback set off by a broken
+  page (Core can't reach `.localhost` sites).
 
 ## Open follow-ups
 
@@ -449,6 +460,12 @@ plugin's docs examples and every plugin step in every YAML against that action's
   under Core's grants. In `drush` 1.0.4, `google-drive` and `google-docs` 1.0.2, `onedrive`
   1.0.2, `github` 1.1.1 and `telegram` 1.1.2 (drush 1.0.3 fixed existing folders but broke
   new ones).
+- Other Drupal workflows: accept `host:port` in "SSH host" and remove the empty dated folder Drush leaves
+  in `~/drush-backups` after a dump, as `drupal-deploy` does. `drupal-deploy` keeps every before-deploy
+  backup; add a "keep the newest N" input like the database backup's.
+- Core, found with `drupal-deploy`: values from `_env` are masked before an approval but shown in plain
+  text in the steps after the run resumes; a workflow installed from a file pins its steps to
+  `tipeline/<group>` even when that plugin is off and another of the group is on.
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
