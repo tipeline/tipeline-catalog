@@ -486,6 +486,19 @@ plugin's docs examples and every plugin step in every YAML against that action's
   (`jdeg/ticoguide` PR #1: 73 packages, 187 advisories); the "already open" path too. 1.0.1 (messages on
   `flow.stop`) ran in the app from the Local Hub, "no advisories" path, and is on `hub-release.json`. Not run:
   "nothing changed", `packages: all` / a list. Composer 2.7 has no `audit --abandoned`.
+- `drupal-update-pull-request` 1.0.2–1.0.3 (not released): `--no-plugins` skipped Composer's allow-plugins check, so
+  PR #1 (core 11.5) brought `symfony/runtime`, a plugin `composer.json` doesn't mention, and the staging deploy
+  failed at `composer install` (rolled back fine). 1.0.2 lists such plugins (`newPlugins`), opens the PR as a
+  draft and puts a warning first. Run by Claude from the CLI against a temporary base branch at the old commit.
+- Deploying jdeg/ticoguide PR #1 (Drupal core 11.3.5 → 11.5.1) to staging, 2026-12-17 (deployed at 7e838672 after the fixes below and the site changes), found (not released):
+  `drupal-deploy` 1.1.2 runs `drush deploy` through `ssh.exec` so its error shows (the Drush plugin throws and
+  `onError: continue` drops the error); `COLUMNS=500` for Composer and Drush; the rollback refreshes Git's index
+  before `git reset --keep` ("not uptodate") and marks Composer plugins the old composer.json blocks as `false`
+  for its `composer install`; "auto" runs Composer when the commits touch Composer-installed folders, and first
+  removes package folders whose tracked files the commits delete (Git leaves them half empty, Composer then skips
+  them). `drupal-update-pull-request` 1.0.3 also updates `drush/drush` with core (Drush 13.7 can't run deploy hooks
+  on Drupal 11.5; 13.8.1 can) and tells you to export config after a new core minor version. The site needed:
+  `symfony/runtime` in allow-plugins, config exported after `updatedb`, contrib folders no longer tracked, Drush 13.8.1.
 - Core bug, found with it: `fileGrantsFor` grants a file param's **real** path (`/private/var/…`), but the plugin
   opens the path it was given (`/var/…`) and Node's permission check doesn't resolve symlinks, so any plugin file
   under a symlink (macOS `TMPDIR`, `/tmp`) is refused ("Access to this API has been restricted"). Fix in
