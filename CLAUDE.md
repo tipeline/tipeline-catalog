@@ -483,12 +483,16 @@ plugin's docs examples and every plugin step in every YAML against that action's
   1.0.0. Reads composer.json/composer.lock from GitHub, runs `composer audit` and `composer update -W --no-install`
   in a temporary folder on the server (no GitHub access needed there), commits composer.lock to
   `tipeline/drupal-updates-<date>` and opens a PR. Run by Claude from the CLI against staging and the real repo
-  (`jdeg/ticoguide` PR #1: 73 packages, 187 advisories); the "already open" path too. Not run: "no advisories",
+  (`jdeg/ticoguide` PR #1: 73 packages, 187 advisories); the "already open" path too. 1.0.1 (messages on
+  `flow.stop`) ran in the app from the Local Hub, "no advisories" path, and is on `hub-release.json`. Not run:
   "nothing changed", `packages: all` / a list. Composer 2.7 has no `audit --abandoned`.
 - Core bug, found with it: `fileGrantsFor` grants a file param's **real** path (`/private/var/…`), but the plugin
   opens the path it was given (`/var/…`) and Node's permission check doesn't resolve symlinks, so any plugin file
   under a symlink (macOS `TMPDIR`, `/tmp`) is refused ("Access to this API has been restricted"). Fix in
   tipeline `apps/core/src/plugin/PluginHosts.ts`: grant both paths. Workflows keep scratch files in `~/.tipeline/tmp`.
+- Core bug: `flow.stop` with no `params` fails in the app with "Required" (`FlowActions.stop` validates
+  `undefined`; runs from a file pass `{}`, so the CLI misses it). Give every `flow.stop` a `message`;
+  `drupal-update-pull-request` 1.0.1 does. Fix in tipeline: `params ?? {}`.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.

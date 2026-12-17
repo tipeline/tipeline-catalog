@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Drupal: Pull request with the security updates of a site'
 description: |
   Opens a GitHub pull request that updates a Drupal site's composer.lock: by default the packages with security advisories (Drupal core, modules and PHP libraries), or the packages you name, or everything composer.json allows. Returns the pull request's link, the packages it updates (from and to), the advisories it fixes, those left (they need a change in composer.json, such as a new major version), and a summary.
@@ -304,6 +304,8 @@ pipeline:
               value: '**{{ plan.host }}: an update pull request is already open**, [#{{ existing.number }} {{ existing.title }}]({{ existing.url }}). Merge or close it, then run this again.'
           - group: flow
             name: stop
+            params:
+              message: 'An update pull request is already open: nothing to do.'
 
     # composer.json and composer.lock of the base branch, through this computer
     # to a temporary folder on the server.
@@ -454,6 +456,8 @@ pipeline:
               value: '**{{ plan.host }}: no security updates needed.** composer audit found no advisories in composer.lock on {{ repoName }} ({{ plan.base }}), so no pull request was opened.'
           - group: flow
             name: stop
+            params:
+              message: 'No security advisories: nothing to update.'
 
     - group: ssh
       name: exec
@@ -592,6 +596,8 @@ pipeline:
               value: '{{ result.noChange }}'
           - group: flow
             name: stop
+            params:
+              message: 'Nothing to update within composer.json''s constraints.'
 
     # The new composer.lock back to this computer, then to a new branch on GitHub.
     - group: drush
