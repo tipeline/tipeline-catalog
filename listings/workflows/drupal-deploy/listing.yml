@@ -1,0 +1,10 @@
+changelog:
+  - version: 1.0.0
+    date: 2026-12-16
+    notes: >-
+      First release. Deploys the latest code of a Drupal site's Git branch after someone
+      approves the new commits: database backup, maintenance mode, a fast-forward git pull,
+      composer install when composer.json or composer.lock changed, drush deploy, then a check
+      that Drupal starts and that the pages to check still load. When a step or a page fails it
+      rolls back on its own (code, packages and database) and raises an alert. Needs the Drush
+      plugin, and Git and Composer on the server.

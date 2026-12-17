@@ -446,13 +446,17 @@ export default {
   description:
     'Runs Drush on a Drupal site over SSH or locally: status, cache rebuild, updates, deploy, config, cron, modules, security updates, logs, login links, database dumps and file transfer.',
   author: 'Tipeline',
-  version: '1.0.4',
+  version: '1.0.6',
   image: 'image.png',
 
   actions: {
     async status(params, task) {
       const result = await drushRun(params, task, 'status', ['core:status', '--format=json']);
-      return parseJson(result, 'status') ?? {};
+      const status = parseJson(result, 'status') ?? {};
+      // core:status includes the database password; a workflow never needs it,
+      // and a step's result is kept in the run history, so it's left out.
+      if (status && typeof status === 'object') delete status['db-password'];
+      return status;
     },
 
     async cacheRebuild(params, task) {
@@ -523,7 +527,10 @@ export default {
         'system.maintenance_mode',
         '--format=json',
       ]);
-      const value = parseJson(result, 'maintenanceMode');
+      // Drush 13.7 wraps the value in an object ({"system.maintenance_mode": 1});
+      // older versions print it bare.
+      let value = parseJson(result, 'maintenanceMode');
+      if (value && typeof value === 'object' && 'system.maintenance_mode' in value) value = value['system.maintenance_mode'];
       return { maintenanceMode: value === 1 || value === '1' || value === true };
     },
 
@@ -935,7 +942,7 @@ export default {
   docs: {
     status: {
       description:
-        "Returns Drush's core:status as an object: drupal-version, php-version, db-status, bootstrap, site path, and so on.",
+        "Returns Drush's core:status as an object: drupal-version, php-version, db-status, bootstrap, site path, and so on. The database password is left out.",
       example: `- group: drush\n  name: status\n  params:\n${site}  destination: siteStatus`,
     },
     cacheRebuild: {
