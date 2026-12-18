@@ -1,9 +1,9 @@
-version: 1.1.0
+version: 1.1.2
 name: 'Drupal: Deploy new code to a site, with rollback'
 description: |
   Deploys the latest code of a Drupal site's Git branch to its server: backup, maintenance mode, git pull, composer install, drush deploy, checks, and back out of maintenance mode. If anything fails it rolls back on its own: the previous code, packages and database come back. Returns what was deployed (commits, from and to), where the backup is, whether it rolled back, and a summary.
 
-  Steps: it reads what the server has checked out and fetches the branch, then lists the new commits and waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). After approval: a database backup is saved to this computer with "before-deploy" in its name (no backup, no deploy), the site goes into maintenance mode, the code is fast-forwarded to the approved commit (git merge --ff-only, never a merge or a rebase), composer install runs when composer.json or composer.lock changed, then drush deploy (database updates, config import, cache rebuild, deploy hooks). It checks that Drupal still starts, turns maintenance mode off and loads the pages to check. A page that worked before the deploy and fails after it, or any failed step, rolls back: the code goes back to the previous commit, composer install runs again, the database is restored from the backup, caches are rebuilt. Rolled back or not, a failed deploy raises an alert in Tipeline (Needs you) and the run ends as failed; the next good deploy closes the alert.
+  Steps: it reads what the server has checked out and fetches the branch, then lists the new commits and waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). After approval: a database backup is saved to this computer with "before-deploy" in its name (no backup, no deploy), the site goes into maintenance mode, the code is fast-forwarded to the approved commit (git merge --ff-only, never a merge or a rebase), composer install runs when composer.json or composer.lock changed (or the commits touch a folder Composer installs into, such as web/modules/contrib), then drush deploy (database updates, config import, cache rebuild, deploy hooks). It checks that Drupal still starts, turns maintenance mode off and loads the pages to check. A page that worked before the deploy and fails after it, or any failed step, rolls back: the code goes back to the previous commit, composer install runs again, the database is restored from the backup, caches are rebuilt. Rolled back or not, a failed deploy raises an alert in Tipeline (Needs you) and the run ends as failed; the next good deploy closes the alert.
 
   It won't deploy when the server's copy has uncommitted changes to tracked files, has commits that aren't on the branch, or isn't on the branch you name: fix those on the server first. Run it from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved.
 
@@ -35,7 +35,7 @@ pipeline:
     - type: string
       name: composerInstall
       label: Composer install
-      description: 'auto: run composer install when composer.json or composer.lock changed. always: on every deploy. never: skip it (for sites that commit vendor/).'
+      description: 'auto: run composer install when composer.json or composer.lock changed, or the commits touch a folder Composer installs into. always: on every deploy. never: skip it (for sites that commit vendor/).'
       value: auto
       visibility: public
     - type: boolean
@@ -301,15 +301,39 @@ pipeline:
             'echo "TIPELINE_BEHIND=$(git rev-list --count "HEAD..$t")"',
             "git log --no-merges --format='TIPELINE_COMMIT=%h%x09%an%x09%s' -n 50 \"HEAD..$t\"",
             "git diff --name-only HEAD \"$t\" | sed 's/^/TIPELINE_FILE=/'",
+            // Package folders whose tracked files the commits delete (a repo that stops tracking
+            // web/modules/contrib): Git leaves the folder half empty, so composer install is told below.
+            "git diff --name-only --diff-filter=D HEAD \"$t\" | sed -nE 's#^((web/(modules|themes|profiles)/contrib|drush/Commands/contrib)/[^/]+|web/libraries/[^/]+)/.*#TIPELINE_GONE=\\1#p' | sort -u",
           ].join('\n');
 
           const dev = composerDev === true || composerDev === 'true';
+          // COLUMNS: Composer and Drush wrap their messages at 80 columns otherwise.
+          const composerCmd = 'COLUMNS=500 COMPOSER_NO_INTERACTION=1 composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader' + (dev ? '' : ' --no-dev') + ' 2>&1';
           return {
             url,
             host,
             dir,
             qDir: q(projectDir),
-            composerCmd: 'COMPOSER_NO_INTERACTION=1 composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader' + (dev ? '' : ' --no-dev') + ' 2>&1',
+            composerCmd,
+            // Rolling back a deploy that added a Composer plugin: the old composer.json doesn't
+            // mention it, so composer install stops on it. Mark each blocked plugin false (installed,
+            // not run) just for this install, then put composer.json back as Git has it.
+            rbComposerCmd: [
+              'i=0; changed=',
+              'while :; do',
+              '  out=$(' + composerCmd + '); code=$?',
+              '  [ "$code" -eq 0 ] && break',
+              "  p=$(printf '%s' \"$out\" | tr -s ' \\n' ' ' | grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ contains a Composer plugin which is blocked' | head -n 1 | cut -d' ' -f1)",
+              '  [ -n "$p" ] && [ "$i" -lt 10 ] || break',
+              '  COMPOSER_NO_INTERACTION=1 composer config --no-plugins "allow-plugins.$p" false || break',
+              '  changed=1; i=$((i+1))',
+              'done',
+              '[ -n "$changed" ] && git checkout -- composer.json',
+              "printf '%s\\n' \"$out\"",
+              'exit "$code"',
+            ].join('\n'),
+            // Through ssh.exec, not the Drush plugin, so a failure keeps Drush's output in the run.
+            deployCmd: 'COLUMNS=500 vendor/bin/drush deploy --yes --uri=' + q(url) + ' 2>&1',
             backupName,
             backupPath: dir + '/' + backupName,
             branch,
@@ -442,7 +466,15 @@ pipeline:
           const behind = Number(one('BEHIND')) || 0;
           const commits = all('COMMIT').map((l) => { const [hash, author, ...msg] = l.split('\t'); return { hash, author, message: msg.join('\t') }; });
           const files = all('FILE').map((f) => f.trim()).filter(Boolean);
-          const composerChanged = files.some((f) => f === 'composer.json' || f === 'composer.lock');
+          // Also when the commits touch folders Composer installs into: a commit that stops
+          // tracking web/modules/contrib deletes it on the server, and composer install puts it back.
+          const composerChanged = files.some((f) => f === 'composer.json' || f === 'composer.lock' || /^(vendor|web\/core|web\/(modules|themes|profiles)\/contrib|web\/libraries|drush\/Commands\/contrib)\//.test(f));
+          // Git deletes a package's tracked files but keeps the folder when other files are left in
+          // it, and composer install skips a package whose folder exists: remove those folders first,
+          // so Composer installs them whole.
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+          const gone = all('GONE').map((f) => f.trim()).filter((f) => /^[\w.\/-]+$/.test(f) && !f.includes('..'));
+          const composerCmd = (gone.length ? 'rm -rf ' + gone.map(q).join(' ') + ' && ' : '') + plan.composerCmd;
           const runComposer = plan.composerMode === 'always' || (plan.composerMode === 'auto' && composerChanged);
           const configChanged = files.filter((f) => /(^|\/)config\/.+\.yml$/.test(f)).length;
           const hooks = files.filter((f) => /\.(install|post_update\.php|deploy\.php)$/.test(f)).length;
@@ -458,7 +490,7 @@ pipeline:
             files.length + ' file' + (files.length === 1 ? '' : 's') + ' changed' +
               (configChanged ? ', ' + configChanged + ' configuration file' + (configChanged === 1 ? '' : 's') : '') +
               (hooks ? ', ' + hooks + ' with update or deploy hooks' : '') + '.',
-            runComposer ? 'composer install runs' + (composerChanged ? ' (composer.json or composer.lock changed).' : '.') : 'composer install doesn\'t run' + (plan.composerMode === 'never' ? ' ("Composer install" is never).' : ': composer.json and composer.lock didn\'t change.'),
+            runComposer ? 'composer install runs' + (composerChanged ? ' (composer.json, composer.lock or Composer-installed code changed).' : '.') : 'composer install doesn\'t run' + (plan.composerMode === 'never' ? ' ("Composer install" is never).' : ': composer.json and composer.lock didn\'t change.'),
             '',
             'First the database is backed up to ' + plan.backupPath + ', then the site is in maintenance mode while the code, packages and drush deploy run.' +
               (rollBack ? ' If anything fails, the previous code, packages and database are put back.' : ' "Roll back on failure" is off: if anything fails, the site stays in maintenance mode for you to fix.'),
@@ -474,6 +506,7 @@ pipeline:
             commits,
             files,
             runComposer,
+            composerCmd,
             title: 'Deploy ' + behind + ' new commit' + (behind === 1 ? '' : 's') + ' of ' + branch + ' to ' + plan.host + '?',
             details,
           };
@@ -733,7 +766,7 @@ pipeline:
         actions:
           - group: flow
             name: ifConditional
-            label: composer.json or composer.lock changed
+            label: Composer files changed
             params:
               firstOperand: '{= job.runComposer =}'
               compareAs: boolean
@@ -744,7 +777,7 @@ pipeline:
                   label: Run composer install
                   params:
                     connection: '{= connection =}'
-                    command: "cd {{ plan.qDir }} && {{ plan.composerCmd }}"
+                    command: "cd {{ plan.qDir }} && {{ job.composerCmd }}"
                   destination: composerResult
                   onError: continue
 
@@ -771,12 +804,12 @@ pipeline:
         compareAs: boolean
         operator: isTrue
         actions:
-          - group: drush
-            name: deploy
+          - group: ssh
+            name: exec
+            label: drush deploy
             params:
               connection: '{= connection =}'
-              projectDir: '{{ site.projectDir }}'
-              uri: '{{ site.url }}'
+              command: "cd {{ plan.qDir }} && {{ plan.deployCmd }}"
             destination: deployResult
             onError: continue
           - group: drush
@@ -799,12 +832,12 @@ pipeline:
             const lines = String((r && (r.stderr || r.stdout || r.output)) || '').split('\n');
             const usage = lines.findIndex((l) => /^\s*[a-z:-]+ \[--/.test(l));
             const said = (usage >= 0 ? lines.slice(0, usage) : lines).map((l) => l.trim()).filter(Boolean);
-            const text = said.slice(-6).join(' ');
+            const text = said.slice(-6).join(' ').replace(/<[^>]+>/g, '');
             return text.length > 400 ? '…' + text.slice(-400) : text;
           };
           if (!progress.codeOk) return { ok: false, step: 'code', error: 'Updating the code failed: ' + (tail(codeResult) || 'see the "Update the code" step.') };
           if (!progress.composerOk) return { ok: false, step: 'composer', error: 'composer install failed: ' + (tail(composerResult) || 'see the "Run composer install" step.') };
-          if (!deployResult || deployResult.ok !== true) return { ok: false, step: 'deploy', error: 'drush deploy failed; the "drush deploy" step shows Drush\'s error.' };
+          if (!deployResult || deployResult.code !== 0) return { ok: false, step: 'deploy', error: 'drush deploy failed: ' + (tail(deployResult) || 'see the "drush deploy" step.') };
           if (!statusAfter || !/success/i.test(String(statusAfter.bootstrap || ''))) return { ok: false, step: 'status', error: 'After drush deploy, Drupal doesn\'t start (drush status: ' + ((statusAfter && statusAfter.bootstrap) || 'no answer') + ').' };
           return { ok: true, step: '' };
         context:
@@ -928,7 +961,7 @@ pipeline:
                   label: Put the previous code back
                   params:
                     connection: '{= connection =}'
-                    command: "cd {{ plan.qDir }} && git reset --keep '{{ job.head }}' 2>&1"
+                    command: "cd {{ plan.qDir }} && git update-index -q --refresh; git reset --keep '{{ job.head }}' 2>&1"
                   destination: rbCode
                   onError: continue
                 - group: flow
@@ -944,7 +977,7 @@ pipeline:
                         label: Put the previous packages back
                         params:
                           connection: '{= connection =}'
-                          command: "cd {{ plan.qDir }} && {{ plan.composerCmd }}"
+                          command: "cd {{ plan.qDir }} && {{ plan.rbComposerCmd }}"
                         destination: rbComposer
                         onError: continue
           # drush deploy ran (even half): its database updates and config

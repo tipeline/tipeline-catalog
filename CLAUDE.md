@@ -479,13 +479,35 @@ plugin's docs examples and every plugin step in every YAML against that action's
   when that plugin was off and another of the group was on.
 - Run every other demo against a real account and fix what breaks (the other Google ones too).
 - Next integrations: the "Later candidates" under [Integration roadmap](#integration-roadmap).
-- New, not released (2026-12-16, branch `feat/drupal-update-pull-request`): workflow `drupal-update-pull-request`
-  1.0.0. Reads composer.json/composer.lock from GitHub, runs `composer audit` and `composer update -W --no-install`
+- Released 2026-12-17 (catalog https://github.com/tipeline/tipeline-catalog/pull/39, https://github.com/tipeline/tipeline-catalog/pull/40
+  and https://github.com/tipeline/tipeline-catalog/pull/41, hub https://github.com/tipeline/tipeline-hub/pull/29): workflow
+  `drupal-update-pull-request` 1.0.1. Reads composer.json/composer.lock from GitHub, runs `composer audit` and `composer update -W --no-install`
   in a temporary folder on the server (no GitHub access needed there), commits composer.lock to
   `tipeline/drupal-updates-<date>` and opens a PR. Run by Claude from the CLI against staging and the real repo
   (`jdeg/ticoguide` PR #1: 73 packages, 187 advisories); the "already open" path too. 1.0.1 (messages on
-  `flow.stop`) ran in the app from the Local Hub, "no advisories" path, and is on `hub-release.json`. Not run:
+  `flow.stop`) ran in the app from the Local Hub, "no advisories" path. Not run:
   "nothing changed", `packages: all` / a list. Composer 2.7 has no `audit --abandoned`.
+- `drupal-update-pull-request` 1.0.2–1.0.3 (not released): `--no-plugins` skipped Composer's allow-plugins check, so
+  PR #1 (core 11.5) brought `symfony/runtime`, a plugin `composer.json` doesn't mention, and the staging deploy
+  failed at `composer install` (rolled back fine). 1.0.2 lists such plugins (`newPlugins`), opens the PR as a
+  draft and puts a warning first. Run by Claude from the CLI against a temporary base branch at the old commit.
+- Deploying jdeg/ticoguide PR #1 (Drupal core 11.3.5 → 11.5.1) to staging, 2026-12-17 (deployed at 7e838672 after the fixes below and the site changes), found (not released):
+  `drupal-deploy` 1.1.2 runs `drush deploy` through `ssh.exec` so its error shows (the Drush plugin throws and
+  `onError: continue` drops the error); `COLUMNS=500` for Composer and Drush; the rollback refreshes Git's index
+  before `git reset --keep` ("not uptodate") and marks Composer plugins the old composer.json blocks as `false`
+  for its `composer install`; "auto" runs Composer when the commits touch Composer-installed folders, and first
+  removes package folders whose tracked files the commits delete (Git leaves them half empty, Composer then skips
+  them). `drupal-update-pull-request` 1.0.3 also updates `drush/drush` with core (Drush 13.7 can't run deploy hooks
+  on Drupal 11.5; 13.8.1 can) and tells you to export config after a new core minor version. The site needed:
+  `symfony/runtime` in allow-plugins, config exported after `updatedb`, contrib folders no longer tracked, Drush 13.8.1.
+- New, not released (2026-12-17, branch `feat/drupal-error-alert-admin-audit`): workflows `drupal-error-alert`
+  (dblog entries of at least Error in the last N minutes, grouped, ignorable types, alert + email, resolves when
+  quiet) and `drupal-admin-audit` (user 1 and every role that's admin or has a powerful permission; flags new,
+  unexpected, unused or never-used admins; alert + email). Both read with `drush php:eval` (watchdog:show dates have
+  no year). Run by Claude from the CLI against staging: errors with test criticals (alert, then ignored → resolved),
+  audit with defaults, a temporary admin account, and nothing to flag. Then installed from the Local Hub and run
+  as saved runs (with `drupal-deploy` 1.1.2 and `drupal-update-pull-request` 1.0.3): all four completed, alerts in
+  Needs you. On `hub-release.json`. Not run: email, clicking through the desktop app.
 - Core bug, found with it: `fileGrantsFor` grants a file param's **real** path (`/private/var/…`), but the plugin
   opens the path it was given (`/var/…`) and Node's permission check doesn't resolve symlinks, so any plugin file
   under a symlink (macOS `TMPDIR`, `/tmp`) is refused ("Access to this API has been restricted"). Fix in
