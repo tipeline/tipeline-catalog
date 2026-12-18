@@ -1,0 +1,943 @@
+version: 1.0.0
+name: 'Drupal: Copy a live site''s database to staging'
+description: |
+  Copies a Drupal site's database, and optionally its uploaded files, from the live site to a staging or development copy, after someone approves it. Then it sanitizes the copy (email addresses and passwords) and runs drush deploy, so staging's code applies its updates and config to the live data. Returns where the backup of staging's own database is, what was copied, and a summary.
+
+  Steps: it checks that Drush reaches both sites, then waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). Then staging's database is backed up to this computer with "before-sync" in its name (no backup, no sync), the live database is dumped and brought over through this computer, and staging's tables are dropped and replaced. If the import fails, staging's own database is put back from the backup. With "Copy the files" on, the live public files folder is packed (without the generated css, js, php and styles folders) and unpacked over staging's, keeping files only staging has unless "Remove files not on the live site" is on; files aren't backed up first. The live site is only read: the dump and the archive are deleted from it once downloaded.
+
+  Sanitizing (drush sql:sanitize) is on by default: it replaces every user's email address and password, so the live site's personal data and logins don't stay on staging. Turn it off only for a copy that is as private as the live site. Afterwards: drush deploy (database updates, config import, cache rebuild, deploy hooks), or only a cache rebuild.
+
+  Needs the Drush plugin (group drush) from the hub, and Drush and tar on both servers. Run it from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved. The live site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (its address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server). Staging's address, SSH host and project folder are always typed in; its SSH user and key file default to the live site's. DRUSH_SSH_PASSPHRASE, if a key has one, is read from .env for both.
+author: Tipeline
+tags: [drupal, drush, sync, copy, clone, refresh, staging, stage, development, dev, database, files, uploads, sanitize, anonymize, gdpr, production, live, pull, backup, approval]
+
+pipeline:
+  variables:
+    # Inputs: what to copy
+    - type: boolean
+      name: sanitize
+      label: Sanitize the copy
+      description: Replace every user's email address and password on staging after the copy (drush sql:sanitize). Off = staging keeps the live site's personal data and logins.
+      value: true
+      visibility: public
+    - type: string
+      name: afterImport
+      label: Afterwards
+      description: 'deploy: run drush deploy on staging (database updates, config import, cache rebuild, deploy hooks), so its code fits the live data. cache: only rebuild the cache.'
+      value: deploy
+      visibility: public
+    - type: boolean
+      name: includeFiles
+      label: Copy the files
+      description: Also copy the public files folder (uploads), without the generated css, js, php and styles folders. It goes through this computer, so it can take a while for a big site.
+      value: false
+      visibility: public
+    - type: boolean
+      name: removeExtraFiles
+      label: Remove files not on the live site
+      description: 'With "Copy the files": also delete files only staging has, so its files folder matches the live one (folders are kept). Off = keep them.'
+      value: false
+      visibility: public
+    - type: string
+      name: backupFolder
+      label: Backup folder
+      description: Folder on this computer for the backup of staging's database, e.g. ~/Backups/staging.example.com. Empty = ~/Tipeline/backups/<staging site>.
+      value: ''
+      visibility: public
+
+    # Inputs: the live site (each falls back to ~/.tipeline/.env)
+    - type: string
+      name: siteUrl
+      label: Live site address
+      description: The live site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: Live SSH host
+      description: The live server, e.g. example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: Live SSH user
+      description: The user to sign in as on the live server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: Live SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Live project folder
+      description: The live site's Composer project folder (the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Inputs: staging
+    - type: string
+      name: targetUrl
+      label: Staging site address
+      description: The staging site's address, e.g. https://staging.example.com. Required.
+      value: ''
+      visibility: public
+    - type: string
+      name: targetSshHost
+      label: Staging SSH host
+      description: The staging server, with :port when it isn't 22. Required.
+      value: ''
+      visibility: public
+    - type: string
+      name: targetSshUser
+      label: Staging SSH user
+      description: The user to sign in as on the staging server. Empty = the live site's.
+      value: ''
+      visibility: public
+    - type: string
+      name: targetSshKeyPath
+      label: Staging SSH key file
+      description: Path of the private key for the staging server. Empty = the live site's.
+      value: ''
+      visibility: public
+    - type: string
+      name: targetProjectDir
+      label: Staging project folder
+      description: The staging site's Composer project folder (the one with vendor/). Required.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: What was copied from where to where, whether it was sanitized, how drush deploy went, and where the backup of staging's database is.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: backup
+      label: Backup of staging
+      description: 'Full path of the backup of staging''s database from before the copy, on this computer. Restore it to undo ("Drupal: Restore a backup of a site").'
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: status
+      label: Status
+      description: 'synced, or failed (staging''s own database was put back, or the summary says what to fix).'
+      value: ''
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: plan, value: {}, visibility: private }
+    - { type: sshConnection, name: live, visibility: private }
+    - { type: sshConnection, name: stage, visibility: private }
+    - { type: object, name: liveStatus, value: {}, visibility: private }
+    - { type: object, name: stageStatus, value: {}, visibility: private }
+    - { type: object, name: job, value: {}, visibility: private }
+    - { type: object, name: decision, value: {}, visibility: private }
+    - { type: object, name: liveDir, value: {}, visibility: private }
+    - { type: object, name: stageDir, value: {}, visibility: private }
+    - { type: object, name: stageDump, value: {}, visibility: private }
+    - { type: object, name: stageBackup, value: {}, visibility: private }
+    - { type: object, name: liveDump, value: {}, visibility: private }
+    - { type: object, name: liveCopy, value: {}, visibility: private }
+    - { type: object, name: got, value: {}, visibility: private }
+    - { type: object, name: uploaded, value: {}, visibility: private }
+    - { type: object, name: dropped, value: {}, visibility: private }
+    - { type: object, name: imported, value: {}, visibility: private }
+    - { type: object, name: put, value: {}, visibility: private }
+    - { type: object, name: rbUploaded, value: {}, visibility: private }
+    - { type: object, name: rbDropped, value: {}, visibility: private }
+    - { type: object, name: rbImported, value: {}, visibility: private }
+    - { type: object, name: packed, value: {}, visibility: private }
+    - { type: object, name: filesDown, value: {}, visibility: private }
+    - { type: object, name: filesUp, value: {}, visibility: private }
+    - { type: object, name: unpacked, value: {}, visibility: private }
+    - { type: object, name: sanitized, value: {}, visibility: private }
+    - { type: object, name: deployed, value: {}, visibility: private }
+    - { type: object, name: statusAfter, value: {}, visibility: private }
+    - { type: object, name: packOut, value: {}, visibility: private }
+    - { type: string, name: failWhy, value: '', visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    # Both sites' settings. The live site's fall back to ~/.tipeline/.env like every Drupal
+    # workflow; staging's are typed in, so a scheduled copy never lands on the wrong site.
+    - group: script
+      name: runScript
+      label: Work out both sites
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '"' + (env ? ', or ' + env + ' in ~/.tipeline/.env.' : '.'));
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+
+          const siteOf = (urlText, hostText, user, key, dir, labels) => {
+            const url = String(urlText || '').replace(/\/+$/, '');
+            if (!url) throw missing(labels.url, labels.urlEnv);
+            if (!/^https?:\/\//i.test(url)) throw new Error('"' + labels.url + '" must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+            if (!hostText) throw missing(labels.host, labels.hostEnv);
+            // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+            const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+            const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+            const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
+            if (!user) throw missing(labels.user, labels.userEnv);
+            if (!dir) throw missing(labels.dir, labels.dirEnv);
+            return { url, host: url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, ''), sshHost, sshPort, sshUser: user, sshKeyPath: expandHome(key), projectDir: dir.replace(/\/+$/, '') || '/' };
+          };
+
+          const live = siteOf(
+            pick(input.siteUrl, env.siteUrl), pick(input.sshHost, env.sshHost), pick(input.sshUser, env.sshUser),
+            pick(input.sshKeyPath, env.sshKeyPath), pick(input.projectDir, env.projectDir),
+            { url: 'Live site address', urlEnv: 'DRUSH_SITE_URI', host: 'Live SSH host', hostEnv: 'DRUSH_SSH_HOST', user: 'Live SSH user', userEnv: 'DRUSH_SSH_USER', dir: 'Live project folder', dirEnv: 'DRUSH_PROJECT_DIR' },
+          );
+          const stage = siteOf(
+            String(input.targetUrl || '').trim(), String(input.targetSshHost || '').trim(), String(input.targetSshUser || '').trim() || live.sshUser,
+            String(input.targetSshKeyPath || '').trim() || live.sshKeyPath, String(input.targetProjectDir || '').trim(),
+            { url: 'Staging site address', host: 'Staging SSH host', user: 'Staging SSH user', dir: 'Staging project folder' },
+          );
+          // The one mistake that can't be undone: copying a site over itself (or over the live site).
+          if (live.url.toLowerCase() === stage.url.toLowerCase() || (live.sshHost === stage.sshHost && live.sshPort === stage.sshPort && live.projectDir === stage.projectDir)) {
+            throw new Error('The live site and staging are the same site (' + stage.url + ', ' + stage.projectDir + ' on ' + stage.sshHost + '). Check the staging inputs.');
+          }
+
+          const after = String(input.afterImport || 'deploy').trim().toLowerCase();
+          if (!['deploy', 'cache'].includes(after)) throw new Error('"Afterwards" must be deploy or cache, not ' + input.afterImport + '.');
+
+          // Where the backup of staging's database goes on this computer.
+          let dir = String(input.folder || '').trim();
+          if (dir === '~' || /^~[\\/]/.test(dir)) {
+            if (!homeDir) throw new Error('Couldn\'t find your home folder; set "Backup folder" to a full path.');
+            dir = homeDir + dir.slice(1);
+          }
+          if (!dir) {
+            if (!homeDir) throw new Error('Couldn\'t find your home folder; set "Backup folder".');
+            dir = homeDir + '/Tipeline/backups/' + stage.host;
+          }
+          dir = dir.replace(/[\\/]+$/, '');
+          const d = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          const stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+
+          return {
+            live,
+            stage,
+            sanitize: input.sanitize === true || input.sanitize === 'true',
+            files: input.includeFiles === true || input.includeFiles === 'true',
+            removeExtra: input.removeExtraFiles === true || input.removeExtraFiles === 'true',
+            after,
+            dir,
+            backupPath: dir + '/' + stage.host + '-database-' + stamp + '-before-sync.sql.gz',
+            // The live dump and files archive only pass through this computer; they're deleted at the end.
+            liveDumpPath: dir + '/' + live.host + '-database-' + stamp + '-for-sync.sql.gz',
+            liveFilesPath: dir + '/' + live.host + '-files-' + stamp + '-for-sync.tar.gz',
+            privateDir: 'umask 077 && mkdir -p tipeline-backups && cd tipeline-backups && pwd',
+            deployCmd: 'cd ' + q(stage.projectDir) + ' && COLUMNS=500 vendor/bin/drush deploy --yes --uri=' + q(stage.url) + ' 2>&1',
+            startedAt: d.toISOString(),
+          };
+        context:
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+            targetUrl: '{{ targetUrl }}'
+            targetSshHost: '{{ targetSshHost }}'
+            targetSshUser: '{{ targetSshUser }}'
+            targetSshKeyPath: '{{ targetSshKeyPath }}'
+            targetProjectDir: '{{ targetProjectDir }}'
+            sanitize: '{= sanitize =}'
+            includeFiles: '{= includeFiles =}'
+            removeExtraFiles: '{= removeExtraFiles =}'
+            afterImport: '{{ afterImport }}'
+            folder: '{{ backupFolder }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
+      destination: plan
+
+    # 1. Before asking: Drush has to reach both sites. Each connection is closed again,
+    #    since a run waiting for approval can't keep one open.
+    - group: ssh
+      name: connect
+      label: Connect to the live site
+      params:
+        config:
+          host: '{{ plan.live.sshHost }}'
+          port: '{= plan.live.sshPort =}'
+          username: '{{ plan.live.sshUser }}'
+          privateKeyPath: '{{ plan.live.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: live
+    - group: drush
+      name: status
+      label: Read the live site
+      params:
+        connection: '{= live =}'
+        projectDir: '{{ plan.live.projectDir }}'
+        uri: '{{ plan.live.url }}'
+      destination: liveStatus
+      onError: continue
+    - group: ssh
+      name: close
+      params:
+        connection: '{= live =}'
+    - group: ssh
+      name: connect
+      label: Connect to staging
+      params:
+        config:
+          host: '{{ plan.stage.sshHost }}'
+          port: '{= plan.stage.sshPort =}'
+          username: '{{ plan.stage.sshUser }}'
+          privateKeyPath: '{{ plan.stage.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: stage
+    - group: drush
+      name: status
+      label: Read staging
+      params:
+        connection: '{= stage =}'
+        projectDir: '{{ plan.stage.projectDir }}'
+        uri: '{{ plan.stage.url }}'
+      destination: stageStatus
+      onError: continue
+    - group: ssh
+      name: close
+      params:
+        connection: '{= stage =}'
+
+    - group: script
+      name: runScript
+      label: Check both sites
+      params:
+        code: |
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+          if (!liveStatus || !/success/i.test(String(liveStatus.bootstrap || ''))) {
+            throw new Error('Drush couldn\'t start the live site (' + plan.live.url + '): ' + ((liveStatus && liveStatus.bootstrap) || 'no answer') + '. Check its SSH settings and project folder; the "Read the live site" step shows the error. Nothing was changed.');
+          }
+          if (!stageStatus || !/connected/i.test(String(stageStatus['db-status'] || ''))) {
+            throw new Error('Drush couldn\'t reach staging\'s database (' + plan.stage.url + '). Check its SSH settings and project folder; the "Read staging" step shows the error. Nothing was changed.');
+          }
+          // The same database behind both (one server, shared settings) would mean copying the live site over itself.
+          if (liveStatus['db-hostname'] === stageStatus['db-hostname'] && liveStatus['db-name'] === stageStatus['db-name'] && plan.live.sshHost === plan.stage.sshHost && plan.live.sshPort === plan.stage.sshPort) {
+            throw new Error('The live site and staging use the same database (' + stageStatus['db-name'] + ' on ' + stageStatus['db-hostname'] + '). Nothing was changed.');
+          }
+
+          // The files folders, usually relative to the web root.
+          const filesDirOf = (s) => {
+            const files = String(s.files || '');
+            if (!files) return '';
+            return files.startsWith('/') ? files : String(s.root || '').replace(/\/+$/, '') + '/' + files;
+          };
+          const liveFiles = filesDirOf(liveStatus);
+          const stageFiles = filesDirOf(stageStatus);
+          if (plan.files && (!liveFiles || !stageFiles)) throw new Error('Drush didn\'t say where the ' + (!liveFiles ? 'live' : 'staging') + ' site\'s files folder is, so the files can\'t be copied. Turn "Copy the files" off, or check the site. Nothing was changed.');
+
+          const what = 'the database' + (plan.files ? ' and files' : '');
+          const steps = [
+            'Copies ' + what + ' of ' + plan.live.url + ' (Drupal ' + (liveStatus['drupal-version'] || '?') + ') over ' + plan.stage.url + ' (Drupal ' + (stageStatus['drupal-version'] || '?') + ').',
+            'Staging\'s database is backed up first, to ' + plan.backupPath + '.',
+            plan.sanitize ? 'Then email addresses and passwords are sanitized on staging.' : '⚠️ Not sanitized: staging keeps the live site\'s email addresses and passwords.',
+            plan.after === 'deploy' ? 'Then drush deploy runs on staging.' : 'Then staging\'s cache is rebuilt.',
+          ];
+          if (plan.files) steps.push('Files: ' + liveFiles + ' over ' + stageFiles + (plan.removeExtra ? ', removing files only staging has' : ', keeping files only staging has') + ' (not backed up first).');
+          return {
+            liveFiles,
+            stageFiles,
+            title: 'Copy ' + what + ' of ' + plan.live.host + ' over ' + plan.stage.host + '?',
+            details: steps.join(' '),
+          };
+        context:
+          plan: '{= plan =}'
+          liveStatus: '{= liveStatus =}'
+          stageStatus: '{= stageStatus =}'
+      destination: job
+
+    - group: approval
+      name: request
+      params:
+        title: '{{ job.title }}'
+        details: '{{ job.details }}'
+        timeout: 24h
+        onTimeout: reject
+      destination: decision
+
+    # 2. Approved. From here on every step carries on when it fails, so both connections
+    #    are always closed; the checks below end the run as failed.
+    - group: ssh
+      name: connect
+      label: Connect to the live site again
+      params:
+        config:
+          host: '{{ plan.live.sshHost }}'
+          port: '{= plan.live.sshPort =}'
+          username: '{{ plan.live.sshUser }}'
+          privateKeyPath: '{{ plan.live.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: live
+    - group: ssh
+      name: connect
+      label: Connect to staging again
+      params:
+        config:
+          host: '{{ plan.stage.sshHost }}'
+          port: '{= plan.stage.sshPort =}'
+          username: '{{ plan.stage.sshUser }}'
+          privateKeyPath: '{{ plan.stage.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: stage
+    - group: ssh
+      name: exec
+      label: Make a private folder on staging
+      params:
+        connection: '{= stage =}'
+        command: '{{ plan.privateDir }}'
+      destination: stageDir
+      onError: continue
+
+    # Staging's own database first: without this backup nothing is touched.
+    - group: drush
+      name: sqlDump
+      label: Back up staging's database
+      params:
+        connection: '{= stage =}'
+        projectDir: '{{ plan.stage.projectDir }}'
+        uri: '{{ plan.stage.url }}'
+        gzip: true
+        skipCacheTables: true
+      destination: stageDump
+      onError: continue
+    - group: drush
+      name: download
+      label: Save the backup on this computer
+      params:
+        connection: '{= stage =}'
+        remotePath: '{{ stageDump.path }}'
+        localPath: '{{ plan.backupPath }}'
+        deleteRemote: true
+      destination: stageBackup
+      onError: continue
+    - group: ssh
+      name: exec
+      label: Remove Drush's empty dump folder on staging
+      params:
+        connection: '{= stage =}'
+        command: "rmdir \"$(dirname '{{ stageDump.path }}')\" 2>/dev/null; true"
+      onError: continue
+    - group: drush
+      name: sqlDump
+      label: Dump the live database
+      params:
+        connection: '{= live =}'
+        projectDir: '{{ plan.live.projectDir }}'
+        uri: '{{ plan.live.url }}'
+        gzip: true
+        skipCacheTables: true
+      destination: liveDump
+      onError: continue
+    - group: drush
+      name: download
+      label: Bring the live dump to this computer
+      params:
+        connection: '{= live =}'
+        remotePath: '{{ liveDump.path }}'
+        localPath: '{{ plan.liveDumpPath }}'
+        deleteRemote: true
+      destination: liveCopy
+      onError: continue
+    - group: ssh
+      name: exec
+      label: Remove Drush's empty dump folder on the live site
+      params:
+        connection: '{= live =}'
+        command: "rmdir \"$(dirname '{{ liveDump.path }}')\" 2>/dev/null; true"
+      onError: continue
+
+    - group: script
+      name: runScript
+      label: Ready to replace staging's database
+      params:
+        code: |
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+          const folder = String((stageDir && stageDir.stdout) || '').trim().split('\n').pop();
+          const fail = (error) => ({ ok: false, error: error + ' Nothing on staging was changed.' });
+          if (!folder.startsWith('/')) return fail('Couldn\'t make a private folder on staging (~/tipeline-backups).');
+          if (!stageBackup || !stageBackup.path) return fail('Couldn\'t back up staging\'s database; the "Back up staging\'s database" and "Save the backup" steps show why.');
+          if (!liveCopy || !liveCopy.path) return fail('Couldn\'t dump the live database; the "Dump the live database" and "Bring the live dump" steps show why.');
+          const upload = folder + '/sync-' + plan.liveDumpPath.split('/').pop();
+          const rollback = folder + '/rollback-' + plan.backupPath.split('/').pop();
+          // Drush unzips a .gz given to sql:query --file in place (x.sql.gz becomes x.sql).
+          const both = (p) => q(p) + ' ' + q(p.replace(/\.gz$/i, ''));
+          return {
+            ok: true,
+            folder,
+            upload,
+            importArgs: ['--file=' + upload],
+            rollback,
+            rollbackArgs: ['--file=' + rollback],
+            cleanup: 'rm -f ' + both(upload) + ' ' + both(rollback),
+          };
+        context:
+          plan: '{= plan =}'
+          stageDir: '{= stageDir =}'
+          stageBackup: '{= stageBackup =}'
+          liveCopy: '{= liveCopy =}'
+      destination: got
+
+    - group: flow
+      name: ifConditional
+      label: Not ready
+      params:
+        firstOperand: '{= got.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: ssh
+            name: close
+            params:
+              connection: '{= live =}'
+          - group: ssh
+            name: close
+            params:
+              connection: '{= stage =}'
+          - group: file
+            name: remove
+            params:
+              src: '{{ plan.liveDumpPath }}'
+            onError: continue
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: failed
+          - group: flow
+            name: fail
+            params:
+              message: '{{ got.error }}'
+
+    # 3. Replace staging's database. Drop first, so tables only staging has go too.
+    - group: drush
+      name: upload
+      label: Send the live dump to staging
+      params:
+        connection: '{= stage =}'
+        localPath: '{{ plan.liveDumpPath }}'
+        remotePath: '{{ got.upload }}'
+      destination: uploaded
+      onError: continue
+    - group: flow
+      name: ifConditional
+      label: Sent
+      params:
+        firstOperand: '{{ uploaded.remotePath }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: drush
+            name: run
+            label: Drop staging's tables
+            params:
+              connection: '{= stage =}'
+              projectDir: '{{ plan.stage.projectDir }}'
+              uri: '{{ plan.stage.url }}'
+              command: 'sql:drop'
+              yes: true
+            destination: dropped
+            onError: continue
+          - group: drush
+            name: run
+            label: Import the live database
+            params:
+              connection: '{= stage =}'
+              projectDir: '{{ plan.stage.projectDir }}'
+              uri: '{{ plan.stage.url }}'
+              command: 'sql:query'
+              args: '{= got.importArgs =}'
+            destination: imported
+            onError: continue
+
+    - group: script
+      name: runScript
+      label: Did the import work
+      params:
+        code: |
+          // An import that didn't run, or failed half way, leaves staging without its database.
+          const sent = Boolean(uploaded && uploaded.remotePath);
+          const ok = sent && Boolean(dropped && dropped.code === 0) && Boolean(imported && imported.code === 0);
+          return { ok, touched: sent && Boolean(dropped && dropped.code === 0) };
+        context:
+          uploaded: '{= uploaded =}'
+          dropped: '{= dropped =}'
+          imported: '{= imported =}'
+      destination: put
+
+    # The import failed after staging's tables were dropped: put staging's own database back.
+    - group: flow
+      name: ifConditional
+      label: Put staging's database back
+      params:
+        firstOperand: '{= put.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: flow
+            name: ifConditional
+            params:
+              firstOperand: '{= put.touched =}'
+              compareAs: boolean
+              operator: isTrue
+              actions:
+                - group: drush
+                  name: upload
+                  label: Send staging's backup back
+                  params:
+                    connection: '{= stage =}'
+                    localPath: '{{ plan.backupPath }}'
+                    remotePath: '{{ got.rollback }}'
+                  destination: rbUploaded
+                  onError: continue
+                - group: drush
+                  name: run
+                  label: Drop the half-imported tables
+                  params:
+                    connection: '{= stage =}'
+                    projectDir: '{{ plan.stage.projectDir }}'
+                    uri: '{{ plan.stage.url }}'
+                    command: 'sql:drop'
+                    yes: true
+                  destination: rbDropped
+                  onError: continue
+                - group: drush
+                  name: run
+                  label: Import staging's backup
+                  params:
+                    connection: '{= stage =}'
+                    projectDir: '{{ plan.stage.projectDir }}'
+                    uri: '{{ plan.stage.url }}'
+                    command: 'sql:query'
+                    args: '{= got.rollbackArgs =}'
+                  destination: rbImported
+                  onError: continue
+          - group: ssh
+            name: exec
+            label: Delete the uploads
+            params:
+              connection: '{= stage =}'
+              command: '{= got.cleanup =}'
+            onError: continue
+          - group: ssh
+            name: close
+            params:
+              connection: '{= live =}'
+          - group: ssh
+            name: close
+            params:
+              connection: '{= stage =}'
+          - group: file
+            name: remove
+            params:
+              src: '{{ plan.liveDumpPath }}'
+            onError: continue
+          - group: script
+            name: runScript
+            label: Why it failed
+            params:
+              code: |
+                const tail = (r) => {
+                  const said = String((r && (r.stderr || r.stdout)) || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join(' ');
+                  return said.length > 300 ? '…' + said.slice(-300) : said;
+                };
+                const why = !(uploaded && uploaded.remotePath)
+                  ? 'Couldn\'t send the live dump to staging.'
+                  : !(dropped && dropped.code === 0)
+                    ? 'Couldn\'t drop staging\'s tables' + (tail(dropped) ? ': ' + tail(dropped) : '.')
+                    : 'The import failed' + (tail(imported) ? ': ' + tail(imported) : '.');
+                if (!touched) return why + ' Staging wasn\'t changed.';
+                const back = rbImported && rbImported.code === 0;
+                return why + (back
+                  ? ' Staging\'s own database was put back from ' + backupPath + '.'
+                  : ' ⚠️ Putting staging\'s own database back failed too: restore ' + backupPath + ' with "Drupal: Restore a backup of a site".');
+              context:
+                touched: '{= put.touched =}'
+                uploaded: '{= uploaded =}'
+                dropped: '{= dropped =}'
+                imported: '{= imported =}'
+                rbImported: '{= rbImported =}'
+                backupPath: '{{ plan.backupPath }}'
+            destination: failWhy
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: failed
+          - group: variable
+            name: set
+            params:
+              name: backup
+              value: '{{ plan.backupPath }}'
+          - group: flow
+            name: fail
+            params:
+              message: '{{ failWhy }}'
+
+    - group: ssh
+      name: exec
+      label: Delete the upload
+      params:
+        connection: '{= stage =}'
+        command: '{= got.cleanup =}'
+      onError: continue
+    - group: file
+      name: remove
+      label: Delete the live dump from this computer
+      params:
+        src: '{{ plan.liveDumpPath }}'
+      onError: continue
+
+    # 4. The files, when asked: packed on the live site, brought through this computer.
+    - group: flow
+      name: ifConditional
+      label: Copy the files
+      params:
+        firstOperand: '{= plan.files =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: script
+            name: runScript
+            label: Build the files commands
+            params:
+              code: |
+                const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+                const generated = ['css', 'js', 'php', 'styles'];
+                const archive = 'tipeline-backups/' + livePath.split('/').pop();
+                const upload = folder + '/sync-' + livePath.split('/').pop();
+                // tar exits 1 when a file changed while it was read (a live site): the archive is still good.
+                const pack = 'umask 077 && mkdir -p tipeline-backups && tar -czf ' + archive + ' ' + generated.map((f) => '--exclude=./' + f).join(' ') + ' -C ' + q(liveFiles) + ' .; code=$?; if [ $code -gt 1 ]; then rm -f ' + archive + '; exit $code; fi; cd tipeline-backups && echo "$(pwd)/' + archive.split('/').pop() + '"';
+                let unpack = 'cd ' + q(stageFiles) + ' && tar -xpzf ' + q(upload) + ' -C ' + q(stageFiles) + '; code=$?';
+                if (removeExtra) {
+                  // Files (not folders) staging has that the archive doesn't, generated folders left alone.
+                  const list = q(upload + '.list');
+                  unpack += "; tar -tzf " + q(upload) + " | sed 's#^\\./##; s#/$##' | LC_ALL=C sort > " + list +
+                    " && find . -type f " + generated.map((f) => "-not -path './" + f + "/*'").join(' ') + " | sed 's#^\\./##' | LC_ALL=C sort | comm -23 - " + list +
+                    " | while IFS= read -r f; do rm -f -- \"$f\"; done; rm -f " + list;
+                }
+                unpack += '; rm -f ' + q(upload) + '; exit $code';
+                return { pack, upload, unpack };
+              context:
+                livePath: '{{ plan.liveFilesPath }}'
+                folder: '{{ got.folder }}'
+                liveFiles: '{{ job.liveFiles }}'
+                stageFiles: '{{ job.stageFiles }}'
+                removeExtra: '{= plan.removeExtra =}'
+            destination: packed
+          - group: ssh
+            name: exec
+            label: Pack the live files
+            params:
+              connection: '{= live =}'
+              command: '{= packed.pack =}'
+            destination: packOut
+            onError: continue
+          - group: drush
+            name: download
+            label: Bring the files to this computer
+            params:
+              connection: '{= live =}'
+              remotePath: '{{ packOut.stdout | strip }}'
+              localPath: '{{ plan.liveFilesPath }}'
+              deleteRemote: true
+            destination: filesDown
+            onError: continue
+          - group: drush
+            name: upload
+            label: Send the files to staging
+            params:
+              connection: '{= stage =}'
+              localPath: '{{ plan.liveFilesPath }}'
+              remotePath: '{{ packed.upload }}'
+            destination: filesUp
+            onError: continue
+          - group: flow
+            name: ifConditional
+            label: Files sent
+            params:
+              firstOperand: '{{ filesUp.remotePath }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: ssh
+                  name: exec
+                  label: Unpack the files on staging
+                  params:
+                    connection: '{= stage =}'
+                    command: '{= packed.unpack =}'
+                  destination: unpacked
+                  onError: continue
+          - group: file
+            name: remove
+            label: Delete the files archive from this computer
+            params:
+              src: '{{ plan.liveFilesPath }}'
+            onError: continue
+
+    # 5. Sanitize, then deploy (or rebuild the cache), then check that Drupal starts.
+    - group: flow
+      name: ifConditional
+      label: Sanitize
+      params:
+        firstOperand: '{= plan.sanitize =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: drush
+            name: run
+            label: Sanitize emails and passwords
+            params:
+              connection: '{= stage =}'
+              projectDir: '{{ plan.stage.projectDir }}'
+              uri: '{{ plan.stage.url }}'
+              command: 'sql:sanitize'
+              yes: true
+            destination: sanitized
+            onError: continue
+    - group: flow
+      name: ifConditional
+      label: drush deploy
+      params:
+        firstOperand: '{{ plan.after }}'
+        compareAs: string
+        operator: eq
+        secondOperand: deploy
+        actions:
+          # Through ssh.exec, not the Drush plugin, so a failure keeps Drush's output in the run.
+          - group: ssh
+            name: exec
+            label: Run drush deploy on staging
+            params:
+              connection: '{= stage =}'
+              command: '{{ plan.deployCmd }}'
+            destination: deployed
+            onError: continue
+    - group: flow
+      name: elseConditional
+      label: Cache only
+      params:
+        actions:
+          - group: drush
+            name: cacheRebuild
+            params:
+              connection: '{= stage =}'
+              projectDir: '{{ plan.stage.projectDir }}'
+              uri: '{{ plan.stage.url }}'
+            destination: deployed
+            onError: continue
+    - group: drush
+      name: status
+      label: Check that staging starts
+      params:
+        connection: '{= stage =}'
+        projectDir: '{{ plan.stage.projectDir }}'
+        uri: '{{ plan.stage.url }}'
+      destination: statusAfter
+      onError: continue
+    - group: ssh
+      name: close
+      params:
+        connection: '{= live =}'
+    - group: ssh
+      name: close
+      params:
+        connection: '{= stage =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const tail = (r) => {
+            const lines = String((r && (r.stderr || r.stdout || r.output)) || '').split('\n').map((l) => l.trim()).filter(Boolean);
+            const text = lines.slice(-4).join(' ').replace(/<[^>]+>/g, '');
+            return text.length > 400 ? '…' + text.slice(-400) : text;
+          };
+          const problems = [];
+          if (plan.files) {
+            if (!(filesUp && filesUp.remotePath)) problems.push('The files weren\'t copied: packing, downloading or sending them failed (see the files steps).');
+            // GNU tar exits 2 when it can't set a folder's owner, mode or time; the files themselves are there.
+            else if (!(unpacked && (unpacked.code === 0 || (unpacked.code === 2 && !/Cannot open|No space/i.test(String(unpacked.stdout || '') + String(unpacked.stderr || '')))))) problems.push('Unpacking the files on staging failed' + (tail(unpacked) ? ': ' + tail(unpacked) : '.'));
+          }
+          const sanitizedOk = plan.sanitize && Boolean(sanitized && sanitized.code === 0);
+          if (plan.sanitize && !sanitizedOk) problems.push('⚠️ Sanitizing failed, so staging has the live site\'s email addresses and passwords: run drush sql:sanitize on staging' + (tail(sanitized) ? ' (' + tail(sanitized) + ')' : '') + '.');
+          const deployOk = plan.after === 'deploy' ? Boolean(deployed && deployed.code === 0) : Boolean(deployed && deployed.ok);
+          if (!deployOk) problems.push((plan.after === 'deploy' ? 'drush deploy failed on staging' : 'Rebuilding staging\'s cache failed') + (tail(deployed) ? ': ' + tail(deployed) : '.'));
+          if (!statusAfter || !/success/i.test(String(statusAfter.bootstrap || ''))) problems.push('After the copy, Drupal doesn\'t start on staging (drush status: ' + ((statusAfter && statusAfter.bootstrap) || 'no answer') + ').');
+
+          const began = new Date((decision && decision.decidedAt) || plan.startedAt);
+          const seconds = Math.max(1, Math.round((Date.now() - began.getTime()) / 1000));
+          const what = 'the database' + (plan.files && filesUp && filesUp.remotePath ? ' and files' : '');
+          const lines = [
+            (problems.length ? '**Copied ' + what + ' of ' + plan.live.host + ' to ' + plan.stage.host + ', with problems.**' : 'Copied ' + what + ' of **' + plan.live.host + '** to **' + plan.stage.host + '** in ' + seconds + ' s' + (decision && decision.decidedBy ? ', approved by ' + decision.decidedBy : '') + '.'),
+            plan.sanitize ? (sanitizedOk ? 'Email addresses and passwords are sanitized.' : '') : 'Not sanitized: staging has the live site\'s email addresses and passwords.',
+            plan.after === 'deploy' ? (deployOk ? 'drush deploy ran on staging (Drupal ' + ((statusAfter && statusAfter['drupal-version']) || '?') + ').' : '') : (deployOk ? 'Staging\'s cache was rebuilt.' : ''),
+            ...problems,
+            'Staging\'s database from before the copy is at ' + backupPath + ' (restore it to undo).',
+          ].filter(Boolean);
+          return { ok: problems.length === 0, summary: lines.join('\n'), error: problems.join(' ') };
+        context:
+          plan: '{= plan =}'
+          decision: '{= decision =}'
+          filesUp: '{= filesUp =}'
+          unpacked: '{= unpacked =}'
+          sanitized: '{= sanitized =}'
+          deployed: '{= deployed =}'
+          statusAfter: '{= statusAfter =}'
+          backupPath: '{{ plan.backupPath }}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: backup
+        value: '{{ plan.backupPath }}'
+    - group: flow
+      name: ifConditional
+      label: Problems
+      params:
+        firstOperand: '{= result.ok =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          - group: variable
+            name: set
+            params:
+              name: status
+              value: failed
+          - group: flow
+            name: fail
+            params:
+              message: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: status
+        value: synced

@@ -75,7 +75,7 @@ Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-f
 `airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`, `drupal-login-link`,
 `drupal-health-summary`, `drupal-files-backup`, `drupal-database-backup`, `drupal-restore-backup`,
 `drupal-config-drift`, `drupal-security-updates`, `drupal-deploy`, `drupal-update-pull-request`,
-`drupal-error-alert`, `drupal-admin-audit`.
+`drupal-error-alert`, `drupal-admin-audit`, `drupal-sync-to-staging`.
 
 ## Status
 
