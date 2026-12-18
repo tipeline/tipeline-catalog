@@ -508,6 +508,16 @@ plugin's docs examples and every plugin step in every YAML against that action's
   audit with defaults, a temporary admin account, and nothing to flag. Then installed from the Local Hub and run
   as saved runs (with `drupal-deploy` 1.1.2 and `drupal-update-pull-request` 1.0.3): all four completed, alerts in
   Needs you. On `hub-release.json`. Not run: email, clicking through the desktop app.
+- New, not released (2026-12-17): workflow `drupal-sync-to-staging` 1.0.0.
+  Checks both sites, asks for approval, backs up staging's database, copies the live database (and optionally the
+  files) through this computer, puts staging's own database back if the import fails, then `drush sql:sanitize`
+  (default on) and `drush deploy` or a cache rebuild. The live site falls back to `DRUSH_*`; staging is always typed
+  in; refuses the same site/database. No drush plugin change (`drush.run sql:sanitize`). Run by Claude, installed
+  from the Local Hub (dev site → staging): database with deploy (copied and sanitized; `drush deploy` failed on a
+  real config difference and the run said so), database + files with "remove extra" and cache (synced). Staging
+  then put back with the restore workflow. Then run by the maintainer in the desktop app from the Local Hub (database,
+  sanitize, cache: synced, 350 nodes, sanitized emails; staging put back afterwards). On `hub-release.json`. Not run:
+  the import-failure rollback.
 - Core bug, found with it: `fileGrantsFor` grants a file param's **real** path (`/private/var/…`), but the plugin
   opens the path it was given (`/var/…`) and Node's permission check doesn't resolve symlinks, so any plugin file
   under a symlink (macOS `TMPDIR`, `/tmp`) is refused ("Access to this API has been restricted"). Fix in

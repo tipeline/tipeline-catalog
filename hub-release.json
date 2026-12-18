@@ -5,6 +5,7 @@
     "drupal-restore-backup", "gmail-unread-emails", "telegram-send-message",
     "telegram-ask-approval", "discord-ask-approval",
     "slack-ask-approval", "slack-send-message", "github-open-issues",
-    "drupal-config-drift", "drupal-security-updates", "drupal-deploy", "drupal-update-pull-request", "drupal-error-alert", "drupal-admin-audit"],
+    "drupal-config-drift", "drupal-security-updates", "drupal-deploy", "drupal-update-pull-request", "drupal-error-alert", "drupal-admin-audit",
+    "drupal-sync-to-staging"],
   "apps": []
 }
