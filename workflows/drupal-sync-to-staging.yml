@@ -1,9 +1,9 @@
-version: 1.0.0
+version: 1.1.0
 name: 'Drupal: Copy a live site''s database to staging'
 description: |
   Copies a Drupal site's database, and optionally its uploaded files, from the live site to a staging or development copy, after someone approves it. Then it sanitizes the copy (email addresses and passwords) and runs drush deploy, so staging's code applies its updates and config to the live data. Returns where the backup of staging's own database is, what was copied, and a summary.
 
-  Steps: it checks that Drush reaches both sites, then waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). Then staging's database is backed up to this computer with "before-sync" in its name (no backup, no sync), the live database is dumped and brought over through this computer, and staging's tables are dropped and replaced. If the import fails, staging's own database is put back from the backup. With "Copy the files" on, the live public files folder is packed (without the generated css, js, php and styles folders) and unpacked over staging's, keeping files only staging has unless "Remove files not on the live site" is on; files aren't backed up first. The live site is only read: the dump and the archive are deleted from it once downloaded.
+  Steps: it checks that Drush reaches both sites and, when drush deploy will run, that staging's code has every content type (and other bundle) the live site has content of, since Drupal won't delete a type that has content and the config import would stop half way; then it waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). Then staging's database is backed up to this computer with "before-sync" in its name (no backup, no sync), the live database is dumped and brought over through this computer, and staging's tables are dropped and replaced. If the import fails, staging's own database is put back from the backup. With "Copy the files" on, the live public files folder is packed (without the generated css, js, php and styles folders) and unpacked over staging's, keeping files only staging has unless "Remove files not on the live site" is on; files aren't backed up first. The live site is only read: the dump and the archive are deleted from it once downloaded.
 
   Sanitizing (drush sql:sanitize) is on by default: it replaces every user's email address and password, so the live site's personal data and logins don't stay on staging. Turn it off only for a copy that is as private as the live site. Afterwards: drush deploy (database updates, config import, cache rebuild, deploy hooks), or only a cache rebuild.
 
@@ -138,6 +138,8 @@ pipeline:
     - { type: sshConnection, name: stage, visibility: private }
     - { type: object, name: liveStatus, value: {}, visibility: private }
     - { type: object, name: stageStatus, value: {}, visibility: private }
+    - { type: object, name: liveBundles, value: {}, visibility: private }
+    - { type: object, name: stageConfig, value: {}, visibility: private }
     - { type: object, name: job, value: {}, visibility: private }
     - { type: object, name: decision, value: {}, visibility: private }
     - { type: object, name: liveDir, value: {}, visibility: private }
@@ -241,6 +243,21 @@ pipeline:
             liveFilesPath: dir + '/' + live.host + '-files-' + stamp + '-for-sync.tar.gz',
             privateDir: 'umask 077 && mkdir -p tipeline-backups && cd tipeline-backups && pwd',
             deployCmd: 'cd ' + q(stage.projectDir) + ' && COLUMNS=500 vendor/bin/drush deploy --yes --uri=' + q(stage.url) + ' 2>&1',
+            // For the check before approval (drush php:eval, one JSON line each): the live
+            // site's bundles that have content (content types, vocabularies, media types, ...)
+            // with their config names, and the config files in staging's sync folder.
+            inventoryArgs: [
+              '$m = \\Drupal::entityTypeManager(); $out = []; ' +
+              'foreach ($m->getDefinitions() as $id => $def) { ' +
+              '$bt = $def->getBundleEntityType(); $key = $def->getKey("bundle"); ' +
+              'if (!$bt || !$key || !($def instanceof \\Drupal\\Core\\Entity\\ContentEntityTypeInterface)) continue; ' +
+              'try { $prefix = $m->getDefinition($bt)->getConfigPrefix(); $idKey = $def->getKey("id"); ' +
+              '$rows = $m->getStorage($id)->getAggregateQuery()->accessCheck(FALSE)->groupBy($key)->aggregate($idKey, "COUNT")->execute(); ' +
+              'foreach ($rows as $row) { $b = $m->getStorage($bt)->load($row[$key]); ' +
+              '$out[] = ["config" => $prefix . "." . $row[$key], "type" => (string) $def->getLabel(), "bundle" => $b ? (string) $b->label() : (string) $row[$key], "count" => (int) $row[$idKey . "_count"]]; } ' +
+              '} catch (\\Throwable $e) {} } echo json_encode($out);',
+            ],
+            syncListArgs: ['echo json_encode(\\Drupal::service("config.storage.sync")->listAll());'],
             startedAt: d.toISOString(),
           };
         context:
@@ -292,6 +309,17 @@ pipeline:
         uri: '{{ plan.live.url }}'
       destination: liveStatus
       onError: continue
+    - group: drush
+      name: run
+      label: List the live site's content types
+      params:
+        connection: '{= live =}'
+        projectDir: '{{ plan.live.projectDir }}'
+        uri: '{{ plan.live.url }}'
+        command: 'php:eval'
+        args: '{= plan.inventoryArgs =}'
+      destination: liveBundles
+      onError: continue
     - group: ssh
       name: close
       params:
@@ -315,6 +343,17 @@ pipeline:
         projectDir: '{{ plan.stage.projectDir }}'
         uri: '{{ plan.stage.url }}'
       destination: stageStatus
+      onError: continue
+    - group: drush
+      name: run
+      label: List staging's config files
+      params:
+        connection: '{= stage =}'
+        projectDir: '{{ plan.stage.projectDir }}'
+        uri: '{{ plan.stage.url }}'
+        command: 'php:eval'
+        args: '{= plan.syncListArgs =}'
+      destination: stageConfig
       onError: continue
     - group: ssh
       name: close
@@ -348,6 +387,27 @@ pipeline:
           const stageFiles = filesDirOf(stageStatus);
           if (plan.files && (!liveFiles || !stageFiles)) throw new Error('Drush didn\'t say where the ' + (!liveFiles ? 'live' : 'staging') + ' site\'s files folder is, so the files can\'t be copied. Turn "Copy the files" off, or check the site. Nothing was changed.');
 
+          // drush deploy imports staging's config, which deletes every bundle staging's code
+          // doesn't have. Drupal refuses when that bundle has content, and the import stops
+          // with staging holding the live database but not its own config. Caught here, before
+          // anything changes. Skipped when either list couldn't be read.
+          if (plan.after === 'deploy') {
+            const jsonOf = (r) => {
+              const line = String((r && r.stdout) || '').split('\n').map((l) => l.trim()).reverse().find((l) => l.startsWith('['));
+              try { return line ? JSON.parse(line) : null; } catch { return null; }
+            };
+            const bundles = jsonOf(liveBundles);
+            const config = jsonOf(stageConfig);
+            if (Array.isArray(bundles) && Array.isArray(config) && config.length) {
+              const have = new Set(config);
+              const missing = bundles.filter((b) => b && b.count > 0 && !have.has(b.config));
+              if (missing.length) {
+                const list = missing.map((b) => b.type + ' type "' + b.bundle + '" (' + b.count + (b.count === 1 ? ' item, ' : ' items, ') + b.config + ')').join('; ');
+                throw new Error('drush deploy would fail on staging: the live site has content of ' + (missing.length === 1 ? 'a type' : 'types') + ' that staging\'s code doesn\'t have: ' + list + '. Drupal won\'t delete a type that still has content, so the config import would stop half way. Either export it on the live site (drush config:export) and deploy that code to staging, or, if it isn\'t needed, delete that content and the type on the live site. Or set "Afterwards" to cache to copy without drush deploy. Nothing was changed.');
+              }
+            }
+          }
+
           const what = 'the database' + (plan.files ? ' and files' : '');
           const steps = [
             'Copies ' + what + ' of ' + plan.live.url + ' (Drupal ' + (liveStatus['drupal-version'] || '?') + ') over ' + plan.stage.url + ' (Drupal ' + (stageStatus['drupal-version'] || '?') + ').',
@@ -366,6 +426,8 @@ pipeline:
           plan: '{= plan =}'
           liveStatus: '{= liveStatus =}'
           stageStatus: '{= stageStatus =}'
+          liveBundles: '{= liveBundles =}'
+          stageConfig: '{= stageConfig =}'
       destination: job
 
     - group: approval
@@ -884,7 +946,25 @@ pipeline:
           const sanitizedOk = plan.sanitize && Boolean(sanitized && sanitized.code === 0);
           if (plan.sanitize && !sanitizedOk) problems.push('⚠️ Sanitizing failed, so staging has the live site\'s email addresses and passwords: run drush sql:sanitize on staging' + (tail(sanitized) ? ' (' + tail(sanitized) + ')' : '') + '.');
           const deployOk = plan.after === 'deploy' ? Boolean(deployed && deployed.code === 0) : Boolean(deployed && deployed.ok);
-          if (!deployOk) problems.push((plan.after === 'deploy' ? 'drush deploy failed on staging' : 'Rebuilding staging\'s cache failed') + (tail(deployed) ? ': ' + tail(deployed) : '.'));
+          // What a failed drush deploy means for staging, in plain words, for the errors
+          // a copy usually runs into; Drush's own last lines follow.
+          const deployHint = (r) => {
+            const text = String((r && (r.stderr || r.stdout || r.output)) || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+            const bundle = /Entities exist of type (.+?) and (.+?)\. These entities need to be deleted/.exec(text);
+            if (bundle) return 'The config import stopped: the copied database has content of a type staging\'s code doesn\'t have (' + bundle[2] + '), and Drupal won\'t delete a type that still has content. Export it on the live site (drush config:export) and deploy that code to staging, or delete that content and the type on the live site, then copy again.';
+            const content = /There is content for the entity type: ([^.]+)\./.exec(text);
+            const module = /Unable to uninstall the (.+?) module/.exec(text);
+            if (content || module) return 'The config import stopped: staging\'s code turns off ' + (module ? 'the ' + module[1] + ' module' : 'a module') + ', but the copied database has content that needs it' + (content ? ' (' + content[1].trim() + ')' : '') + '. Turn it off on the live site, or add it back to staging\'s config, then copy again.';
+            return '';
+          };
+          if (!deployOk) {
+            if (plan.after === 'deploy') {
+              const hint = deployHint(deployed);
+              problems.push('drush deploy failed on staging, so staging has the live database but maybe not its own updates and config.' + (hint ? ' ' + hint : '') + (tail(deployed) ? ' Drush said: ' + tail(deployed) : ''));
+            } else {
+              problems.push('Rebuilding staging\'s cache failed' + (tail(deployed) ? ': ' + tail(deployed) : '.'));
+            }
+          }
           if (!statusAfter || !/success/i.test(String(statusAfter.bootstrap || ''))) problems.push('After the copy, Drupal doesn\'t start on staging (drush status: ' + ((statusAfter && statusAfter.bootstrap) || 'no answer') + ').');
 
           const began = new Date((decision && decision.decidedAt) || plan.startedAt);
