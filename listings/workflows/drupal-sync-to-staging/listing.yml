@@ -1,0 +1,13 @@
+changelog:
+  - version: 1.1.0
+    date: 2026-12-20
+    notes: >-
+      When drush deploy will run, checks before approval that staging's code has every content type
+      (and other bundle) the live site has content of. Drupal won't delete a type that has content, so
+      the config import used to stop half way after the copy; now the run stops before anything changes.
+  - version: 1.0.0
+    date: 2026-12-17
+    notes: >-
+      First release. Copies a live Drupal site's database (and optionally its files) to a staging
+      site after approval: backs up staging's database first, puts it back if the import fails, then
+      sanitizes the copy and runs drush deploy or a cache rebuild. Needs the Drush plugin.

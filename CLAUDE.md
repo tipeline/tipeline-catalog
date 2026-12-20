@@ -584,6 +584,8 @@ plugin's docs examples and every plugin step in every YAML against that action's
   backups and Check this site stayed clickable during a check, and every action writes the same Result panel.
   `check` passes. The maintainer tested app 1.10.2 with `drupal-check-all-sites` 1.6.0 in the desktop app on
   2026-12-20, a fresh install from the Local Hub on a clean `~/.tipeline`. Both on `hub-release.json`.
+  The same test ran `drupal-sync-to-staging` 1.1.0 (checks before approval that staging's code has every
+  bundle the live site has content of), released with them.
 - New, not released (same branch): app `drupal-ops` 1.6.0, the catalog's first app. Sites page (KPIs, a table
   of the latest check, a run console, latest runs), a hidden Site page (checks, backups, deploy, sync to
   staging, update PR, restore, login link, all with the row's own settings; actions hidden when the row is
