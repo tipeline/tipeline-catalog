@@ -403,8 +403,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 27 hub workflows, listed in README.md. No
-  apps yet. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
+- 23 plugins (versions in each `index.mjs`) and 33 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations), `slack` (1.1.0, first released 2026-12-12, with a setup guide and app manifest), `github` (1.1.0, first released 2026-12-14, 42 actions with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
@@ -508,7 +507,8 @@ plugin's docs examples and every plugin step in every YAML against that action's
   audit with defaults, a temporary admin account, and nothing to flag. Then installed from the Local Hub and run
   as saved runs (with `drupal-deploy` 1.1.2 and `drupal-update-pull-request` 1.0.3): all four completed, alerts in
   Needs you. On `hub-release.json`. Not run: email, clicking through the desktop app.
-- New, not released (2026-12-17): workflow `drupal-sync-to-staging` 1.0.0.
+- Released 2026-12-17 (catalog https://github.com/tipeline/tipeline-catalog/pull/46 and https://github.com/tipeline/tipeline-catalog/pull/47,
+  hub https://github.com/tipeline/tipeline-hub/pull/31): workflow `drupal-sync-to-staging` 1.0.0.
   Checks both sites, asks for approval, backs up staging's database, copies the live database (and optionally the
   files) through this computer, puts staging's own database back if the import fails, then `drush sql:sanitize`
   (default on) and `drush deploy` or a cache rebuild. The live site falls back to `DRUSH_*`; staging is always typed
@@ -530,3 +530,89 @@ plugin's docs examples and every plugin step in every YAML against that action's
   with token refresh, so plugins could declare `credentials` instead of taking a token.
 - Triggers (n8n's "on new email" style) don't exist in Tipeline; only schedules. Decide
   before building trigger-like workflows.
+- New, not released (2026-12-18, branch `feat/drupal-check-all-sites`): workflow `drupal-check-all-sites`
+  1.2.0, the multi-site loop the Drupal Ops app will build on. Reads the site list from a Google Sheet
+  (`DRUPAL_SITES_SHEET`, columns Name, Site address, SSH host, SSH user, Key file, Project folder, Staging
+  address, Checks) or a JSON list, every row with its own SSH settings (no `DRUSH_*` fallback: Core hides `.env`
+  values a run read in its history, and the Drupal Ops app reads the rows from there); for each site, in one pass, the health
+  summary's checks, security updates, errors in the last 24 hours, configuration drift and the admin audit's
+  flags; returns one row per site (`sites`), `totals` and one alert for all sites. Checks run inline with the
+  drush plugin: a hub workflow can't call other hub workflows (`subtask.exec` needs an installed id or a
+  file; only apps can point at hub items). Core keeps a variable's old value when a step returns a list
+  into an object variable, so `config:status` is read as text. "Staging site" names another row (its settings
+  come back in the row's `staging`); "Repository" is optional. Run by Claude from the CLI with JSON lists
+  (staging on port 2223, dev, a closed SSH port, rows missing an address or a key file, an unticked row, a
+  staging reference by name and a missing one), and installed from the Local Hub as a saved run. The maintainer
+  ran it from the app with a Google Sheet (2 sites, both needing a look). Not run: email, the all-healthy path.
+  1.1.0 adds "Only read the list" (`listOnly`): the rows without checking (status `unchecked`, or a site's
+  result from `earlierResults` when its name and address match), no alert raised or closed, no email; the
+  "All healthy" branch is now `elseIf health == ok`. Run by Claude from the CLI with a JSON list only.
+  1.2.0 adds "Only this site" (`onlySite`, a row's Name or Site address): reads the whole list, checks that
+  site, the others come back from `earlierResults` (or unchecked) in the list's order, a `checkedSite` output with the
+  checked row, and no alert raised or closed and no email (`result.alert` is empty). Run by Claude from the CLI
+  with a JSON list (dev + staging on 2223: staging checked by name and by address, dev kept from earlier results;
+  an unknown name fails with a clear message).
+  1.3.0 (2026-12-19) groups a site's environments: columns App (compared without case, spaces or punctuation:
+  "Tico Guide" = "tico_guide") and Environment. An app's row whose Environment is live/production/prod/prd gets
+  `copies` (the app's other complete rows: name, environment, settings, plus `label`/`value` for a select); the
+  others get `copyOf`. The single `staging` output is gone; an old "Staging site" column still adds one copy.
+  Copies never include a live row or the same address. Unticked rows can be copies but aren't in `sites`. Run by
+  Claude from the CLI with a JSON list (list only: live with two copies across App spellings, an incomplete row
+  left out, legacy column; and staging checked for real with `onlySite`), plus the list steps in Node (a second
+  live row, a legacy reference to no row).
+  1.4.0 (2026-12-19): Name is optional; empty = "App (Environment)" (e.g. "Tico Guide (live)"), App alone without
+  an Environment, else the address; two made-up names that clash get " – <host>". A made-up name's select label
+  doesn't repeat the environment. Run the same way (Node list steps; staging checked for real by "tico guide
+  (staging)"). App `drupal-ops` 1.8.1 only changes its help text to match.
+  1.5.0 (2026-12-19), like Acquia Cloud's environments: a Production column (checkbox; empty = ticked when the
+  Environment is live/production/prod/prd, an explicit FALSE wins). Each row gets `environments` (its App's complete
+  rows, itself included) and `copyTargets` (the same without production ones); `copies`, `copyOf` and the
+  "Staging site" column are gone. App `drupal-ops` 1.9.0: Production column, and the Copy database form has From
+  (environments, empty = this site) and To (copyTargets, empty = the first that isn't From); the runnable never
+  picks a production site even if one were sent. Tested: list steps in Node, the sync runnable's templates
+  rendered with LiquidJS, staging checked for real from the CLI; `parseAppSource` and `check` pass. Restore,
+  deploy and backups still run on production sites (with their approvals).
+  1.5.1 / app 1.9.1: in the app (1.9.0) From and To didn't show. The desktop checks each form field with
+  `appFormFieldSchema` once bindings resolve, a select's options must be exactly `{ label, value }` (strict), and a
+  field that fails is dropped silently; `environments` carried the settings too. Now `fromOptions`/`toOptions` hold
+  label/value only. Checked against `appFormFieldSchema` with resolved options (1.9.0's: dropped; 1.9.1's: drawn).
+  1.6.0 / app 1.10.0: From is always the site whose page is open (no dropdown); `copyTargets`/`toOptions` are the
+  app's other environments that aren't production (`fromOptions` gone). To copy staging → dev, open staging.
+  Tested the same way (Node, LiquidJS, `appFormFieldSchema`, a list-only run from the CLI).
+  1.10.2 (2026-12-20): every action button on the Site page (checks, backups, Check this site) waits while any
+  of the page's runs is going. A button group only disables its own buttons while a run it started is going, so the
+  backups and Check this site stayed clickable during a check, and every action writes the same Result panel.
+  `check` passes. The maintainer tested app 1.10.2 with `drupal-check-all-sites` 1.6.0 in the desktop app on
+  2026-12-20, a fresh install from the Local Hub on a clean `~/.tipeline`. Both on `hub-release.json`.
+- New, not released (same branch): app `drupal-ops` 1.6.0, the catalog's first app. Sites page (KPIs, a table
+  of the latest check, a run console, latest runs), a hidden Site page (checks, backups, deploy, sync to
+  staging, update PR, restore, login link, all with the row's own settings; actions hidden when the row is
+  incomplete, so a workflow never falls back to the `.env` site), Approvals and runs (Site list until 1.2.0). Passes Core's
+  app schema (`parseAppSource`) and `check`; installed here from the Local Hub (with `localhub/googlesheets`,
+  installed and turned on for it). The Sites page keeps the latest check in app state (`sites`, `totals`), set
+  from "Check all sites"'s run outputs, so it's empty each time the app opens until you check again. Reading the
+  latest run on open needs a Core change: history runnables return list and object variables as JSON text
+  (a table can't show it); then add `source: variables` history runnables on load that `setState` the same keys.
+  Step identifiers can't be used instead: every install gives steps fresh ones (`utils/ActionIdentifiers.ts`).
+  1.0.0 read history only and showed nothing after a check (maintainer, in the app).
+  1.0.2, after the maintainer's first look in the app: the Site page's result names the check or action it
+  belongs to (`siteAction`), all check buttons are outlined (a button's `variant` can't be a binding), and a run
+  stopped at an approval opens Approvals and runs. Desktop issues found, for the tipeline repo: a hidden page
+  leaves no menu tab marked, approval cards are cramped, and the runs list keeps a paused run as waiting for up
+  to 30 s after it's approved (`RunsWidget.vue` polls fast only for running/pending).
+  1.1.0, after the maintainer's second look: the Sites page reads the list on open (runnable `listSites`,
+  `trigger: load`, `persist: false`, passing `state.sites` as `earlierResults`, since load runnables rerun
+  every time the page shows) and "Check all sites" fills the rows in; the Site page's status pill moved into
+  Details; backups are two buttons, not a menu that ran on selection. Published to the Local Hub. 1.1.1 takes the maintainer's layout from the app: alerts frameless and centred vertically, the two cards on Approvals and runs fill to the bottom. 1.2.0 drops the Site list page: its
+  settings are in each Sites row's details and its column help in the "No sites yet" alert (the builder's Preview opens
+  on the selected page, and Site list had no runnable to read the sheet). 1.5.0: one Sites table, the old Site list's
+  columns plus Status (grey `unchecked` until a check); each row expands to the check's main figures (summary,
+  Drupal, security updates, errors, config changes, admins, certificate, checked); the rest is on the Site page. 1.5.1: the Site page's "Not checked yet" line names the check buttons under Actions (it said "run a check below", and no button is called that), and says nothing about checking when the row is incomplete. 1.6.0: a "Check this site" button top right on the Site page (runnable `checkSite`: the all-sites
+  check with `onlySite` and `earlierResults: state.sites`; it updates the Sites table and re-opens the page with
+  the new row); the "Not checked yet" line points at it. Not tried in the app yet. 1.8.0 (2026-12-19, needs
+  `drupal-check-all-sites` 1.3.0): App and Environment columns (App with a select filter), "Copy of" instead of
+  Staging site; the Site page's "Sync to staging" tab is "Copy database", with a "Copy to" select of the row's
+  `copies` (empty = the first; the runnable finds the chosen copy with a Liquid loop) and a note on a copy or on
+  a site with none. A form can't take `visible` (Core's form props are strict), so the form shows even with no
+  copies; submitting then sends empty targets and the sync workflow refuses. Passes Core's `parseAppSource`
+  (from source) and `check`; not tried in the app yet.
