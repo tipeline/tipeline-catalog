@@ -1,0 +1,10 @@
+changelog:
+  - version: 1.6.0
+    date: 2026-12-20
+    notes: >-
+      First release. Checks every Drupal site on a list (a Google Sheet or a JSON list, one row per
+      site with its own SSH settings) in one pass: health, security updates, errors in the last 24
+      hours, configuration drift and the admin audit's flags. Returns one row per site, totals and a
+      single alert for all sites. Rows with the same App are one site's environments; a database can be
+      copied between them, never into a production one. Can also just read the list, or check one site.
+      Needs the Drush and Google Sheets plugins.
