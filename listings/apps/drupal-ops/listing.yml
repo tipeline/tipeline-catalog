@@ -1,0 +1,8 @@
+changelog:
+  - version: 1.10.2
+    date: 2026-12-20
+    notes: >-
+      First release. One place for all your Drupal sites, read from a Google Sheet: a Sites table with
+      the latest checks, and a page per site to run its checks, back up its database or files, deploy,
+      copy a database between its environments, open an update pull request, restore a backup or send a
+      login link, each with that site's own settings. Installs the Drupal workflows it uses from the hub.
