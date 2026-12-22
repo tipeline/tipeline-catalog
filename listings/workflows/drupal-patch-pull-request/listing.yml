@@ -1,0 +1,10 @@
+changelog:
+  - version: 1.0.2
+    date: 2026-12-22
+    notes: >-
+      First release. Takes a drupal.org issue (number or link, including issues moved to
+      git.drupalcode.org), a merge request or a patch file link, and tries the issue's merge requests
+      and patch files on a copy of the site's code on the server until one applies to the installed
+      version. Saves that patch in the repository, lists it for cweagans/composer-patches (adding
+      version 2 if the site doesn't have it), checks Composer really applies it, and opens a pull
+      request on GitHub. Needs the Drush and GitHub plugins.
