@@ -612,7 +612,10 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `check` passes. The maintainer tested app 1.10.2 with `drupal-check-all-sites` 1.6.0 in the desktop app on
   2026-12-20, a fresh install from the Local Hub on a clean `~/.tipeline`. Both on `hub-release.json`.
   The same test ran `drupal-sync-to-staging` 1.1.0 (checks before approval that staging's code has every
-  bundle the live site has content of), released with them.
+  bundle the live site has content of). **Released 2026-12-20**, all three (catalog
+  https://github.com/tipeline/tipeline-catalog/pull/48, https://github.com/tipeline/tipeline-catalog/pull/49,
+  dev → main https://github.com/tipeline/tipeline-catalog/pull/50, hub https://github.com/tipeline/tipeline-hub/pull/32):
+  Drupal Ops is the hub's first app.
 - New, not released (same branch): app `drupal-ops` 1.6.0, the catalog's first app. Sites page (KPIs, a table
   of the latest check, a run console, latest runs), a hidden Site page (checks, backups, deploy, sync to
   staging, update PR, restore, login link, all with the row's own settings; actions hidden when the row is
