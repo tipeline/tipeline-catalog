@@ -403,7 +403,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 33 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
+- 23 plugins (versions in each `index.mjs`) and 34 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations), `slack` (1.1.0, first released 2026-12-12, with a setup guide and app manifest), `github` (1.1.0, first released 2026-12-14, 42 actions with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
@@ -525,6 +525,33 @@ plugin's docs examples and every plugin step in every YAML against that action's
 - Core bug: `flow.stop` with no `params` fails in the app with "Required" (`FlowActions.stop` validates
   `undefined`; runs from a file pass `{}`, so the CLI misses it). Give every `flow.stop` a `message`;
   `drupal-update-pull-request` 1.0.1 does. Fix in tipeline: `params ?? {}`.
+- Workflow `drupal-patch-pull-request` (started 2026-12-20, branch `feat/drupal-patch-pull-request`; 1.0.2 on `hub-release.json`
+  2026-12-22). 1.0.0:
+  Takes a drupal.org issue (link or number), one merge request or a patch file link; the server looks up the issue
+  (api-d7 for title, status, project, files; git.drupalcode.org's API for merge requests from the issue fork
+  `issue/<project>-<nid>`, merged ones skipped) and tries open MRs, then the newest patch files (no interdiffs), then
+  closed MRs, with `git apply --check` after a `composer install` in a temporary folder. The first that applies is saved
+  to `patches/` (never linked: MR diffs change), listed in composer.json `extra.patches` (or the patches file),
+  `composer update --lock`, then composer-patches applies it and a reverse `git apply --check` makes sure it did:
+  `composer patches-repatch` (2.0.0) **exits 0 when a patch fails**; 1.x needs `COMPOSER_EXIT_ON_PATCH_FAILURE=1`.
+  A site without composer-patches gets `^2.0` and `allow-plugins`. One PR per issue, stops if the site already has a
+  patch from it. Run by Claude with the scripts in Node and the server steps over SSH against staging (core issue
+  2869592: six files that don't apply, then MR !17571; admin_toolbar MR !184 on top, and on a composer-patches 1 site;
+  already patched; no candidate applies). Then run by Claude from the CLI against staging and `jdeg/ticoguide`:
+  admin_toolbar MR !184 as draft https://github.com/jdeg/ticoguide/pull/4 (4 files, one commit each; closed and its
+  branch deleted afterwards), and a second run stopped at "already open". `forEachLoop`'s `currentItem` must be a
+  declared variable. Not run: in the desktop app, from the Local Hub.
+  1.0.1 (2026-12-21): some projects (honeypot, field_group) moved their issues to GitLab work items on
+  git.drupalcode.org, numbered on from drupal.org's nodes, so **a number can be another project's drupal.org issue**
+  (honeypot's 3610712 on GitLab is a commerce_ifthenpay issue on drupal.org). With a project hint (GitLab or drupal.org
+  link, or "Package") it looks on GitLab first (`/issues/<n>`, `related_merge_requests`, patch links in notes; status
+  from `state::`/`why::` labels), and refuses a drupal.org issue of another project. Run by Claude with the Node
+  harness against staging: honeypot #3610712 MR !73 and easy_breadcrumb #3493554 MR !139 apply; field_group
+  #3625552 MR !171 doesn't apply to 4.0.0.
+  1.0.2: a base branch that doesn't exist (or no composer.json) is explained instead of a bare GitHub 404.
+  The maintainer ran 1.0.2 in the desktop app, installed from the Local Hub, against staging and `jdeg/ticoguide`:
+  easy_breadcrumb #3493554 MR !139 as draft https://github.com/jdeg/ticoguide/pull/5 (kept open). Checks that a patch
+  applies, not that the patched module works: that's the PR's review and a staging deploy.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
@@ -585,7 +612,10 @@ plugin's docs examples and every plugin step in every YAML against that action's
   `check` passes. The maintainer tested app 1.10.2 with `drupal-check-all-sites` 1.6.0 in the desktop app on
   2026-12-20, a fresh install from the Local Hub on a clean `~/.tipeline`. Both on `hub-release.json`.
   The same test ran `drupal-sync-to-staging` 1.1.0 (checks before approval that staging's code has every
-  bundle the live site has content of), released with them.
+  bundle the live site has content of). **Released 2026-12-20**, all three (catalog
+  https://github.com/tipeline/tipeline-catalog/pull/48, https://github.com/tipeline/tipeline-catalog/pull/49,
+  dev → main https://github.com/tipeline/tipeline-catalog/pull/50, hub https://github.com/tipeline/tipeline-hub/pull/32):
+  Drupal Ops is the hub's first app.
 - New, not released (same branch): app `drupal-ops` 1.6.0, the catalog's first app. Sites page (KPIs, a table
   of the latest check, a run console, latest runs), a hidden Site page (checks, backups, deploy, sync to
   staging, update PR, restore, login link, all with the row's own settings; actions hidden when the row is

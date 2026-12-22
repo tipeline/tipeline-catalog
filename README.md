@@ -74,7 +74,7 @@ Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-f
 `slack-send-message`, `slack-ask-approval`, `telegram-send-message`, `telegram-ask-approval`, `discord-ask-approval`, `github-open-issues`, `notion-database-rows`,
 `airtable-records`, `jira-issues`, `hubspot-contacts`, `stripe-payments`, `drupal-login-link`,
 `drupal-health-summary`, `drupal-files-backup`, `drupal-database-backup`, `drupal-restore-backup`,
-`drupal-config-drift`, `drupal-security-updates`, `drupal-deploy`, `drupal-update-pull-request`,
+`drupal-config-drift`, `drupal-security-updates`, `drupal-deploy`, `drupal-update-pull-request`, `drupal-patch-pull-request`,
 `drupal-error-alert`, `drupal-admin-audit`, `drupal-sync-to-staging`, `drupal-check-all-sites`.
 
 Hub apps: `drupal-ops` (Drupal Ops: every Drupal site from a Google Sheet, their latest checks, and each
