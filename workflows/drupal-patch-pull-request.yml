@@ -1,4 +1,4 @@
-version: 1.0.2
+version: 1.0.3
 name: 'Drupal: Pull request with a patch from a drupal.org issue'
 description: |
   Opens a GitHub pull request that adds a patch from a drupal.org issue to a Drupal site, applied with composer-patches. Returns the pull request's link, the patch it added (issue, source, file), every candidate it tried and whether it applied, and a summary.
@@ -357,7 +357,8 @@ pipeline:
 
           if ($glIssue) {
             // Status from labels: state::needsReview, why::worksAsDesigned, v2.2.2.
-            $words = fn(string $s): string => ucfirst(strtolower(preg_replace('~(?<=[a-z])(?=[A-Z])~', ' ', $s)));
+            // GitLab's state::rtbc is "Reviewed & tested by the community", written RTBC on drupal.org.
+            $words = fn(string $s): string => strtolower($s) === 'rtbc' ? 'RTBC' : ucfirst(strtolower(preg_replace('~(?<=[a-z])(?=[A-Z])~', ' ', $s)));
             $state = '';
             $why = '';
             $version = '';
@@ -714,6 +715,7 @@ pipeline:
             return $v;
           }
           // git apply is exact; patch (composer-patches' fallback) allows some fuzz. Returns how it applies, or null.
+          // patch -f, not --batch: --batch takes a patch that looks already applied as reversed and "applies" it backwards.
           function applies(string $dir, string $file, array $depths, bool $reverse = false): ?array {
             $r = $reverse ? ' -R' : '';
             foreach ($depths as $p) {
@@ -721,7 +723,7 @@ pipeline:
               if ($code === 0) return ['depth' => $p, 'tool' => 'git'];
             }
             foreach ($depths as $p) {
-              [$code] = sh('patch --dry-run --batch --silent' . $r . ' -p' . $p . ' -d ' . escapeshellarg($dir) . ' -i ' . escapeshellarg($file));
+              [$code] = sh('patch --dry-run -f --silent' . $r . ' -p' . $p . ' -d ' . escapeshellarg($dir) . ' -i ' . escapeshellarg($file) . ' < /dev/null');
               if ($code === 0) return ['depth' => $p, 'tool' => 'patch'];
             }
             return null;

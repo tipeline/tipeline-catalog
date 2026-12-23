@@ -552,6 +552,24 @@ plugin's docs examples and every plugin step in every YAML against that action's
   The maintainer ran 1.0.2 in the desktop app, installed from the Local Hub, against staging and `jdeg/ticoguide`:
   easy_breadcrumb #3493554 MR !139 as draft https://github.com/jdeg/ticoguide/pull/5 (kept open). Checks that a patch
   applies, not that the patched module works: that's the PR's review and a staging deploy.
+- New, not released (2026-12-22, branch `feat/drupal-patch-check`): workflow `drupal-patch-check` 1.0.0. Reads every
+  patch from the server's project folder (composer.json `extra.patches` and the patches file, no GitHub), looks up
+  each patch's issue (drupal.org, or GitLab first for the package's project; MR state from merge request links and
+  this catalog's `-mr-<n>` file names), runs `composer install --no-plugins` in a temporary folder (so packages are
+  as released and composer-patches doesn't run), checks each patch forwards (git, then `patch -f` for fuzz) and
+  backwards (git only: "already in"), then `composer update` of the patched packages (core with `drupal/core-*`)
+  and checks again. Status per patch: broken, remove, blocks update, remove on update, changed (patches.lock.json
+  checksum), ok; alert critical/warning, resolved when fine; optional email. **`patch --batch` takes a patch
+  that looks already applied as reversed and "applies" it**: use `-f`. `drupal-patch-pull-request` 1.0.3 has that
+  fix too; run by Claude from the CLI only (PHP linted; field_group #3625552, no candidate applies, no PR),
+  released with the patch check on the maintainer's go without an app run.
+  Run by Claude from the CLI against staging (port 2223) with fixture folders
+  in `/root/tipeline-patch-fixture*` (PR #5's files plus crafted token/admin_toolbar/honeypot patches, a core and
+  a honeypot MR link, a missing file, a package not installed, a changed checksum): every status, updates off,
+  no patches, composer-patches not installed, all fine, a wrong folder. Not run: email, in the desktop app,
+  from the Local Hub. 1.0.1 (and `drupal-patch-pull-request` 1.0.3): GitLab's `state::rtbc` reads "RTBC", not "Rtbc".
+  The maintainer then ran 1.0.0 and 1.0.1 in the desktop app (2026-12-22), installed from the Local Hub, against the
+  main fixture: every status, RTBC, the alert raised and then updated. On `hub-release.json`.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
