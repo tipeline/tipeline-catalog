@@ -1,0 +1,682 @@
+version: 1.0.1
+name: 'Drupal: Patch check, which of a site''s patches still apply and which are fixed upstream'
+description: |
+  Checks every patch a Drupal site applies with composer-patches: whether it still applies to the version installed, whether it applies to the version composer update would bring, and the status of its drupal.org issue (or merge request). Returns whether the patches are fine, one row per patch with what to do about it (keep, remove, reroll before updating, remove when updating), and a summary.
+
+  Meant to run on a schedule, say every week, or before updating a site: a patch that no longer applies breaks composer install or leaves the site without its fix, and one that doesn't apply to the next version blocks the update. Steps: it reads composer.json, composer.lock and the patches (from composer.json or the patches file) in the site's project folder, then, in a temporary folder on the server, runs composer install without plugins and checks each patch against each patched package with git apply (and patch, for fuzz), runs composer update for the patched packages (as far as composer.json allows) and checks them again. A patch that applies backwards is already in that version. The site itself isn't touched, and nothing is changed: remove or replace patches by hand, or with "Drupal: Pull request with a patch from a drupal.org issue". When something needs doing it raises an alert in Tipeline (Needs you), critical when a patch no longer applies, which closes again on the first run with nothing to do, and it can email the summary too.
+
+  Needs no plugin. On the site's server it needs PHP, Composer, curl and git; the server must reach drupal.org and git.drupalcode.org (and the site's package repositories). Composer runs on the server in a temporary folder, so a staging server with the same code is best for a big site. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with composer.json and composer.lock). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+author: Tipeline
+tags: [drupal, patch, patches, composer-patches, cweagans, reroll, issue, drupal.org, merge-request, upstream, fixed, updates, composer, core, contrib, modules, maintenance, monitoring, report, alert, weekly]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: boolean
+      name: checkUpdates
+      label: Check against updates
+      description: Also run composer update for the patched packages (as far as composer.json allows) and check each patch against the new version. Off = only the versions installed now.
+      value: true
+      visibility: public
+    - type: string
+      name: emailTo
+      label: Email to
+      description: Email address to send the summary to when a patch needs doing something about. Empty = no email, only the alert and the results.
+      value: ''
+      visibility: public
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Used to name the results and the alert. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with composer.json and composer.lock), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: Whether the patches are fine, and each patch with what to do about it, in a few lines of Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: string
+      name: health
+      label: Health
+      description: 'One of: ok (nothing to do), attention (a patch to remove, to reroll before updating, or that changed), broken (a patch no longer applies, or its file is missing).'
+      value: ''
+      visibility: public
+      output: true
+    - type: array
+      name: patches
+      label: Patches
+      description: 'One row per patch, the ones needing something first: package, installed, description, source, status (broken, remove, blocks update, remove on update, changed, ok), advice, appliesNow, updateVersion, updateResult, issue, issueTitle, issueStatus, issueLink, mergeRequest, mergeRequestState, notes.'
+      value: []
+      visibility: public
+      output: true
+    - type: object
+      name: totals
+      label: Totals
+      description: 'How many patches: patches, broken, attention, ok.'
+      value: {}
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: site, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: checkRun, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
+          const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\//i.test(url)) throw new Error('The site address must start with https:// or http://, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '');
+
+          // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+          const hostText = pick(input.sshHost, env.sshHost);
+          if (!hostText) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+          const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+          const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir).replace(/\/+$/, '');
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+          const checkUpdates = input.checkUpdates === true || input.checkUpdates === 'true';
+
+          const now = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes());
+          const remoteDir = '/tmp/tipeline-drupal-patch-check-' + stamp + '-' + Math.random().toString(36).slice(2, 8);
+
+          // Runs on the server, in the temporary folder: reads the site's patches, looks up their
+          // issues, installs the site's packages without plugins (so no patch is applied), checks
+          // each patch, then updates the patched packages and checks again. Prints one JSON line.
+          const CHECK_PHP = String.raw`<?php
+          $d = json_decode($argv[1], true);
+          function done(array $data) { echo 'TIPELINE_JSON=' . json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n"; exit(0); }
+          function fail(string $message, string $log = '') { done(['error' => $message, 'log' => $log]); }
+          function sh(string $cmd, bool $withErrors = true): array { $out = []; $code = 0; exec($cmd . ($withErrors ? ' 2>&1' : ' 2>/dev/null'), $out, $code); return [$code, implode("\n", $out)]; }
+          function lastLines(string $text, int $n = 25): string { return implode("\n", array_slice(explode("\n", trim($text)), -$n)); }
+          function getJson(string $url) {
+            [$code, $out] = sh('curl -fsSL --max-time 60 -A ' . escapeshellarg('Tipeline (https://tipeline.com)') . ' ' . escapeshellarg($url), false);
+            $data = $code === 0 ? json_decode($out, true) : null;
+            return is_array($data) ? $data : null;
+          }
+          // name => version, with the commit for dev versions (their version doesn't change).
+          function lockVersions(string $file): array {
+            $lock = json_decode((string) @file_get_contents($file), true);
+            $v = [];
+            foreach (array_merge($lock['packages'] ?? [], $lock['packages-dev'] ?? []) as $p) {
+              $ref = (string) ($p['source']['reference'] ?? $p['dist']['reference'] ?? '');
+              $v[strtolower($p['name'])] = ['version' => (string) $p['version'], 'ref' => $ref];
+            }
+            return $v;
+          }
+          function shown(array $v): string { return $v['version'] . (strpos($v['version'], 'dev') !== false && $v['ref'] !== '' ? ' (' . substr($v['ref'], 0, 8) . ')' : ''); }
+          // git apply is exact; patch (composer-patches' fallback) allows some fuzz. Backwards, only
+          // git counts: fuzz could make a patch look like it's already in a version when it isn't.
+          function applies(string $dir, string $file, array $depths, bool $reverse = false): ?array {
+            $r = $reverse ? ' -R' : '';
+            foreach ($depths as $p) {
+              [$code] = sh('cd ' . escapeshellarg($dir) . ' && git apply --check' . $r . ' -p' . $p . ' ' . escapeshellarg($file));
+              if ($code === 0) return ['depth' => $p, 'tool' => 'git'];
+            }
+            if ($reverse) return null;
+            // -f, not --batch: --batch takes a patch that looks already applied as reversed and "applies" it backwards.
+            foreach ($depths as $p) {
+              [$code] = sh('patch --dry-run -f --silent -p' . $p . ' -d ' . escapeshellarg($dir) . ' -i ' . escapeshellarg($file) . ' < /dev/null');
+              if ($code === 0) return ['depth' => $p, 'tool' => 'patch'];
+            }
+            return null;
+          }
+          function check(string $dir, string $file, array $depths): string {
+            $how = applies($dir, $file, $depths);
+            if ($how) return $how['tool'] === 'git' ? 'applies' : 'fuzz';
+            return applies($dir, $file, $depths, true) ? 'included' : 'fails';
+          }
+          function machineOf(string $package): string {
+            if ($package === 'drupal/core') return 'drupal';
+            return preg_match('~^drupal/(\w+)$~', $package, $m) ? $m[1] : '';
+          }
+
+          $project = rtrim((string) $d['projectDir'], '/');
+          if (!is_dir($project)) fail('The project folder ' . $project . ' isn\'t on the server, or the SSH user can\'t read it. Check "Project folder on the server".');
+          foreach (['composer.json', 'composer.lock'] as $f) {
+            if (!is_file($project . '/' . $f)) fail('There\'s no ' . $f . ' in ' . $project . '. "Project folder on the server" is the Composer project folder, the one with composer.json and composer.lock.');
+          }
+          $composer = json_decode((string) file_get_contents($project . '/composer.json'), true);
+          if (!is_array($composer)) fail('composer.json in ' . $project . ' isn\'t valid JSON.');
+          $before = lockVersions($project . '/composer.lock');
+          $cp = $before['cweagans/composer-patches']['version'] ?? '';
+          $major = $cp === '' ? 0 : (int) ltrim($cp, 'v');
+          $extra = is_array($composer['extra'] ?? null) ? $composer['extra'] : [];
+          $settings = is_array($extra['composer-patches'] ?? null) ? $extra['composer-patches'] : [];
+
+          // composer.json's extra.patches, and the patches file (composer-patches 1: extra.patches-file;
+          // 2: patches.json unless extra.composer-patches.patches-file says otherwise).
+          $entries = [];
+          $collect = function ($patches, string $from) use (&$entries) {
+            if (!is_array($patches)) return;
+            foreach ($patches as $package => $list) {
+              if (!is_array($list)) continue;
+              foreach ($list as $key => $value) {
+                // { "description": "url" }, { "description": { "url": … } } or composer-patches 2's [ { description, url } ].
+                $item = is_array($value) ? $value : ['url' => $value];
+                $entries[] = [
+                  'package' => strtolower((string) $package),
+                  'description' => (string) ($item['description'] ?? (is_int($key) && is_array($value) ? '' : $key)),
+                  'url' => trim((string) ($item['url'] ?? '')),
+                  'depth' => isset($item['depth']) ? (int) $item['depth'] : null,
+                  'from' => $from,
+                ];
+              }
+            }
+          };
+          $collect($extra['patches'] ?? null, 'composer.json');
+          $named = $major === 1 ? ($extra['patches-file'] ?? '') : ($settings['patches-file'] ?? '');
+          $patchesFile = preg_replace('~^\./~', '', trim((string) ($named ?: ($major === 1 ? '' : 'patches.json'))));
+          $notes = [];
+          if ($patchesFile !== '') {
+            $path = $patchesFile[0] === '/' ? $patchesFile : $project . '/' . $patchesFile;
+            if (is_file($path)) {
+              $doc = json_decode((string) file_get_contents($path), true);
+              if (!is_array($doc)) fail($patchesFile . ' in ' . $project . ' isn\'t valid JSON.');
+              $collect($doc['patches'] ?? null, $patchesFile);
+            } elseif ($named) {
+              $notes[] = 'composer.json lists the patches in ' . $patchesFile . ', which isn\'t in the project folder.';
+            }
+          }
+          $base = ['composerPatches' => $cp, 'major' => $major, 'notes' => $notes, 'updates' => (bool) $d['updates']];
+          if (!$entries) done($base + ['patches' => []]);
+
+          // composer-patches 2 records each patch file's checksum in patches.lock.json.
+          $sums = [];
+          $lockFile = json_decode((string) @file_get_contents($project . '/patches.lock.json'), true);
+          foreach (($lockFile['patches'] ?? []) as $package => $list) {
+            foreach ((array) $list as $p) {
+              if (is_array($p)) $sums[strtolower((string) $package) . ' ' . ($p['url'] ?? '')] = (string) ($p['sha256'] ?? '');
+            }
+          }
+
+          // The patch files: local ones are read where they are, remote ones downloaded.
+          $here = getcwd();
+          foreach ($entries as $i => &$e) {
+            $e['local'] = !preg_match('~^[a-z][\w+.-]*://~i', $e['url']);
+            $e['error'] = '';
+            $e['file'] = '';
+            if ($e['url'] === '') { $e['error'] = 'Its entry has no file or link.'; continue; }
+            if ($e['local']) {
+              $relative = preg_replace('~^\./~', '', $e['url']);
+              $file = $relative[0] === '/' ? $relative : $project . '/' . $relative;
+              if (!is_file($file)) { $e['error'] = $e['url'] . ' isn\'t in the project folder, so composer install fails.'; continue; }
+            } else {
+              $file = $here . '/patch-' . $i . '.patch';
+              [$code] = sh('curl -fsSL --max-time 120 -A ' . escapeshellarg('Tipeline (https://tipeline.com)') . ' -o ' . escapeshellarg($file) . ' ' . escapeshellarg($e['url']));
+              if ($code !== 0 || !is_file($file)) { $e['error'] = 'Couldn\'t download ' . $e['url'] . ', so composer install fails (or the link is gone).'; continue; }
+            }
+            $text = (string) file_get_contents($file);
+            if (!preg_match('~^(diff |--- |Index: )~m', $text)) { $e['error'] = $e['url'] . ' isn\'t a patch.'; continue; }
+            $e['file'] = $file;
+            $sum = $sums[$e['package'] . ' ' . $e['url']] ?? '';
+            $e['checksum'] = $sum === '' ? '' : (hash('sha256', $text) === $sum ? 'same' : 'changed');
+          }
+          unset($e);
+
+          // Which issue each patch comes from: a merge request or issue link, drupal.org's patch file
+          // names (3412345-12.patch), "#3412345" in the description, or this catalog's own file names
+          // (drupal-core-3412345-mr-123-1a2b3c4d.patch).
+          $gitlab = 'https://git.drupalcode.org/api/v4/projects/';
+          $labels = [1 => 'Active', 2 => 'Fixed', 3 => 'Closed (duplicate)', 4 => 'Postponed', 5 => 'Closed (won\'t fix)', 6 => 'Closed (works as designed)', 7 => 'Closed (fixed)', 8 => 'Needs review', 13 => 'Needs work', 14 => 'Reviewed & tested by the community', 15 => 'Patch (to be ported)', 16 => 'Postponed (maintainer needs more info)', 17 => 'Closed (outdated)', 18 => 'Closed (cannot reproduce)'];
+          $issues = [];
+          $projects = [];
+          $mrs = [];
+          // GitLab's state::rtbc is "Reviewed & tested by the community", written RTBC on drupal.org.
+          $words = fn(string $s): string => strtolower($s) === 'rtbc' ? 'RTBC' : ucfirst(strtolower(preg_replace('~(?<=[a-z])(?=[A-Z])~', ' ', $s)));
+          $lookupIssue = function (string $nid, string $hint) use (&$issues, &$projects, $gitlab, $labels, $words) {
+            $key = $hint . '#' . $nid;
+            if (array_key_exists($key, $issues)) return $issues[$key];
+            // Projects whose issues moved to git.drupalcode.org number them on from drupal.org's nodes,
+            // so with the package's project known, GitLab comes first.
+            if ($hint !== '' && $hint !== 'drupal') {
+              $gl = getJson($gitlab . rawurlencode('project/' . $hint) . '/issues/' . $nid);
+              if (!empty($gl['iid'])) {
+                $state = '';
+                $why = '';
+                foreach ($gl['labels'] ?? [] as $l) {
+                  if (strpos($l, 'state::') === 0) $state = substr($l, 7);
+                  elseif (strpos($l, 'why::') === 0) $why = substr($l, 5);
+                }
+                $isClosed = ($gl['state'] ?? '') === 'closed';
+                $status = $state !== '' ? $words($state) : ($isClosed ? 'Closed' : 'Open');
+                if ($why !== '') $status .= ' (' . strtolower($words($why)) . ')';
+                $fixed = strtolower($state) === 'fixed' || strtolower($why) === 'fixed';
+                return $issues[$key] = [
+                  'nid' => $nid, 'title' => (string) ($gl['title'] ?? ''), 'status' => $status, 'fixed' => $fixed,
+                  'closed' => $isClosed && !$fixed, 'project' => $hint, 'link' => (string) ($gl['web_url'] ?? ''),
+                  'updated' => substr((string) ($gl['updated_at'] ?? ''), 0, 10),
+                ];
+              }
+            }
+            $found = getJson('https://www.drupal.org/api-d7/node.json?nid=' . $nid);
+            $node = $found['list'][0] ?? null;
+            if (($node['type'] ?? '') !== 'project_issue') return $issues[$key] = null;
+            $pid = (string) ($node['field_project']['id'] ?? '');
+            if ($pid !== '' && !isset($projects[$pid])) $projects[$pid] = strtolower((string) (getJson('https://www.drupal.org/api-d7/node/' . $pid . '.json')['field_project_machine_name'] ?? ''));
+            $status = (int) ($node['field_issue_status'] ?? 0);
+            return $issues[$key] = [
+              'nid' => $nid, 'title' => (string) ($node['title'] ?? ''), 'status' => $labels[$status] ?? '',
+              'fixed' => in_array($status, [2, 7], true), 'closed' => in_array($status, [3, 5, 6, 17, 18], true),
+              'project' => $projects[$pid] ?? '', 'link' => 'https://www.drupal.org/i/' . $nid,
+              'updated' => !empty($node['changed']) ? gmdate('Y-m-d', (int) $node['changed']) : '',
+            ];
+          };
+          $lookupMr = function (string $machine, string $iid) use (&$mrs, $gitlab) {
+            $key = $machine . '!' . $iid;
+            if (array_key_exists($key, $mrs)) return $mrs[$key];
+            $m = getJson($gitlab . rawurlencode('project/' . $machine) . '/merge_requests/' . $iid);
+            if (empty($m['iid'])) return $mrs[$key] = null;
+            return $mrs[$key] = [
+              'iid' => (string) $m['iid'], 'state' => (string) ($m['state'] ?? ''), 'link' => (string) ($m['web_url'] ?? ''),
+              'branch' => (string) ($m['source_branch'] ?? ''), 'title' => (string) ($m['title'] ?? ''),
+            ];
+          };
+          foreach ($entries as &$e) {
+            $text = $e['url'] . ' ' . $e['description'];
+            $name = basename((string) (parse_url($e['url'], PHP_URL_PATH) ?: $e['url']));
+            $hint = machineOf($e['package']);
+            $nid = '';
+            $mrProject = '';
+            $mrIid = '';
+            if (preg_match('~git\.drupalcode\.org/project/(\w+)/-/merge_requests/(\d+)~i', $text, $m)) { $mrProject = strtolower($m[1]); $mrIid = $m[2]; }
+            elseif (preg_match('~-mr-?(\d{1,6})(?:\D|$)~i', $name, $m)) { $mrProject = $hint; $mrIid = $m[1]; }
+            if (preg_match('~git\.drupalcode\.org/(?:project/\w+/-/(?:issues|work_items)/|issue/\w+-)(\d{3,9})~i', $text, $m)) $nid = $m[1];
+            elseif (preg_match('~drupal\.org/(?:project/\w+/issues/|i/|node/)(\d{3,9})~i', $text, $m)) $nid = $m[1];
+            elseif (preg_match('~(?:#|\bissue\s*#?\s*)(\d{4,9})\b~i', $e['description'], $m)) $nid = $m[1];
+            elseif (preg_match('~(?:^|[^\d.])(\d{6,7})(?:[^\d.]|$)~', $name, $m)) $nid = $m[1];
+            $e['mr'] = $mrIid !== '' && $mrProject !== '' ? $lookupMr($mrProject, $mrIid) : null;
+            if ($nid === '' && $e['mr'] && preg_match('~^(\d{3,9})-~', $e['mr']['branch'], $m)) $nid = $m[1];
+            $e['issue'] = $nid !== '' ? $lookupIssue($nid, $hint) : null;
+          }
+          unset($e);
+
+          // The site's packages without plugins: composer-patches doesn't run, so every package is as
+          // released, and drupal packages land in vendor/ (composer/installers doesn't run either).
+          foreach (['composer.json', 'composer.lock', 'auth.json'] as $f) {
+            if (is_file($project . '/' . $f)) copy($project . '/' . $f, $here . '/' . $f);
+          }
+          [$code, $log] = sh('composer install --no-scripts --no-plugins --no-progress');
+          if ($code !== 0) fail('composer install failed in a temporary folder on the server, so the patches couldn\'t be checked:', lastLines($log));
+          $paths = function (): array {
+            [, $out] = sh('composer show --path --no-plugins', false);
+            $p = [];
+            foreach (explode("\n", $out) as $line) {
+              $parts = preg_split('~\s+~', trim($line), 2);
+              if (count($parts) === 2) $p[strtolower($parts[0])] = $parts[1];
+            }
+            return $p;
+          };
+          $where = $paths();
+          // composer-patches 1 tries these depths in this order; 2 uses one (2 for drupal/core).
+          $depthsFor = function (array $e) use ($major, $settings): array {
+            if ($e['depth'] !== null) return [$e['depth']];
+            if ($major === 2) return [(int) ($settings['package-depths'][$e['package']] ?? ($e['package'] === 'drupal/core' ? 2 : ($settings['default-patch-depth'] ?? 1)))];
+            return [1, 0, 2, 4];
+          };
+          foreach ($entries as &$e) {
+            $e['installed'] = isset($before[$e['package']]) ? shown($before[$e['package']]) : '';
+            $e['now'] = '';
+            if ($e['file'] === '' || $e['installed'] === '' || empty($where[$e['package']]) || !is_dir($where[$e['package']])) continue;
+            $e['now'] = check($where[$e['package']], $e['file'], $depthsFor($e));
+          }
+          unset($e);
+
+          // The versions composer update would bring for the patched packages (core with its
+          // core-recommended and scaffold packages, which pin it).
+          $updateError = '';
+          if ($d['updates']) {
+            $names = array_values(array_unique(array_map(fn($e) => $e['package'], array_filter($entries, fn($e) => $e['installed'] !== ''))));
+            if (in_array('drupal/core', $names, true)) $names[] = 'drupal/core-*';
+            if ($names) {
+              [$code, $log] = sh('composer update ' . implode(' ', array_map('escapeshellarg', $names)) . ' --with-all-dependencies --no-scripts --no-plugins --no-progress');
+              if ($code !== 0) {
+                $updateError = lastLines($log, 15);
+              } else {
+                $after = lockVersions($here . '/composer.lock');
+                $where = $paths();
+                foreach ($entries as &$e) {
+                  $e['update'] = '';
+                  $e['newVersion'] = '';
+                  if ($e['now'] === '' || !isset($after[$e['package']])) continue;
+                  $old = $before[$e['package']];
+                  $new = $after[$e['package']];
+                  if ($old['version'] === $new['version'] && $old['ref'] === $new['ref']) { $e['update'] = 'same'; continue; }
+                  $e['newVersion'] = shown($new);
+                  $e['update'] = check($where[$e['package']], $e['file'], $depthsFor($e));
+                }
+                unset($e);
+              }
+            }
+          }
+
+          foreach ($entries as &$e) unset($e['file']);
+          unset($e);
+          done($base + ['patches' => $entries, 'updateError' => $updateError]);`;
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshPort,
+            sshUser,
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
+            projectDir,
+            checkUpdates,
+            alertKey: 'drupal-patches-' + host,
+            // The temporary folder goes when the command ends, whatever happens.
+            checkCmd: [
+              'for c in php composer curl git; do command -v $c >/dev/null 2>&1 || { echo TIPELINE_ERR=$c; exit 0; }; done',
+              'mkdir -m 700 ' + q(remoteDir) + ' || exit 0',
+              'trap ' + q('rm -rf ' + q(remoteDir)) + ' EXIT',
+              'cd ' + q(remoteDir) + ' || exit 0',
+              'export COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1 COMPOSER_MEMORY_LIMIT=-1 COLUMNS=500',
+              'php -- ' + q(JSON.stringify({ projectDir, updates: checkUpdates })) + " <<'TIPELINE_PHP'",
+              CHECK_PHP,
+              'TIPELINE_PHP',
+            ].join('\n'),
+          };
+        context:
+          input:
+            checkUpdates: '{= checkUpdates =}'
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
+      destination: site
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ site.sshHost }}'
+          port: '{= site.sshPort =}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    - group: ssh
+      name: exec
+      label: Check the patches
+      params:
+        connection: '{= connection =}'
+        command: '{{ site.checkCmd }}'
+      destination: checkRun
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const out = String(run?.stdout || '');
+          const tool = /TIPELINE_ERR=(\w+)/.exec(out);
+          if (tool) throw new Error(tool[1] + ' isn\'t installed on ' + site.sshHost + ' (or not on the SSH user\'s PATH). The patch check runs PHP, Composer, curl and git there.');
+          const line = out.split('\n').find((l) => l.startsWith('TIPELINE_JSON='));
+          if (!line) throw new Error('The patch check didn\'t finish on ' + site.sshHost + ': ' + (String(run?.stderr || '').trim() || out.trim()).slice(-600));
+          const r = JSON.parse(line.slice('TIPELINE_JSON='.length));
+          if (r.error) throw new Error(r.error + (r.log ? '\n' + r.log : ''));
+
+          const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : /(ch|sh|s|x)$/.test(word) ? 'es' : 's');
+          const listed = r.patches || [];
+          const ORDER = ['broken', 'remove', 'blocks update', 'remove on update', 'changed', 'ok'];
+
+          const patches = listed.map((p) => {
+            const where = p.package + (p.installed ? ' ' + p.installed : '');
+            const notes = [];
+            let status;
+            let advice;
+            if (p.error) {
+              status = 'broken';
+              advice = p.error;
+            } else if (!p.installed) {
+              status = 'remove';
+              advice = p.package + ' isn\'t installed on the site: remove the entry.';
+            } else if (p.now === 'fails') {
+              status = 'broken';
+              advice = 'Doesn\'t apply to ' + where + ', so composer install fails or leaves it out. Reroll it for this version, or remove it.';
+            } else if (p.now === 'included') {
+              status = 'remove';
+              advice = where + ' already has this change: remove the patch.';
+            } else if (p.update === 'fails') {
+              status = 'blocks update';
+              advice = 'Doesn\'t apply to ' + p.newVersion + ', the version composer update brings: before updating, find a newer patch on the issue (Tipeline\'s "Drupal: Pull request with a patch from a drupal.org issue" tries them) or ask there for a reroll.';
+            } else if (p.update === 'included') {
+              status = 'remove on update';
+              advice = p.newVersion + ' has this change: remove the patch when you update.';
+            } else if (p.checksum === 'changed') {
+              status = 'changed';
+              advice = p.local
+                ? 'The file changed since patches.lock.json recorded it. Check the change, then run composer patches-relock.'
+                : 'The linked file changed since patches.lock.json recorded it (a merge request got new commits?). Read what changed, then run composer patches-relock, or save the version you reviewed in the repository.';
+            } else {
+              status = 'ok';
+              advice = p.update === 'applies' || p.update === 'fuzz' ? 'Applies to ' + p.installed + ' and to ' + p.newVersion + '.' : p.update === 'same' ? 'Applies; composer.json allows no newer version.' : 'Applies to ' + p.installed + '.';
+            }
+            if (p.now === 'fuzz' || p.update === 'fuzz') notes.push('Applies only with fuzz (patch, not git apply)' + (p.now === 'fuzz' ? '' : ' to ' + p.newVersion) + ': the change may land in the wrong place.');
+            if (!p.local && /\/merge_requests\/\d+\.(diff|patch)/i.test(p.url)) notes.push('Links a merge request\'s diff, which changes whenever someone pushes to it: save the patch in the repository instead.');
+            if (p.mr?.state === 'merged') notes.push('Merge request !' + p.mr.iid + ' is merged: the next release will have it.');
+            if (p.issue?.fixed && status === 'ok') notes.push('The issue is fixed upstream, but not in a version composer.json allows yet.');
+            if (p.issue?.closed) notes.push('The issue is ' + p.issue.status + ', so this patch won\'t reach a release.');
+            if (p.issue && p.issue.project && p.issue.project !== (p.package === 'drupal/core' ? 'drupal' : p.package.replace(/^drupal\//, ''))) notes.push('#' + p.issue.nid + ' is an issue of ' + p.issue.project + ', not of ' + p.package + '.');
+            return {
+              package: p.package,
+              installed: p.installed || '',
+              description: p.description,
+              source: p.url,
+              listedIn: p.from,
+              status,
+              advice,
+              appliesNow: p.now || '',
+              updateVersion: p.newVersion || '',
+              updateResult: p.update || '',
+              issue: p.issue?.nid || '',
+              issueTitle: p.issue?.title || '',
+              issueStatus: p.issue?.status || '',
+              issueLink: p.issue?.link || '',
+              mergeRequest: p.mr ? '!' + p.mr.iid : '',
+              mergeRequestState: p.mr?.state || '',
+              notes,
+            };
+          }).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.package.localeCompare(b.package));
+
+          const broken = patches.filter((p) => p.status === 'broken').length;
+          const attention = patches.filter((p) => p.status !== 'broken' && p.status !== 'ok').length;
+          // Patches listed for a site without composer-patches are never applied.
+          const noPlugin = patches.length > 0 && !r.composerPatches;
+          const health = broken ? 'broken' : attention || noPlugin || (r.notes || []).length ? 'attention' : 'ok';
+          const headline = !patches.length
+            ? 'no patches'
+            : broken
+              ? plural(broken, 'patch') + ' no longer appl' + (broken === 1 ? 'ies' : 'y')
+              : attention
+                ? plural(attention, 'patch') + ' to look at'
+                : noPlugin
+                  ? 'composer-patches isn\'t installed'
+                  : plural(patches.length, 'patch') + ', all fine';
+
+          const ICON = { broken: '🔴', ok: '🟢' };
+          const lines = ['**' + site.host + ': ' + headline + '**'];
+          if (noPlugin) lines.push('', 'composer.json lists patches, but cweagans/composer-patches isn\'t installed, so composer install applies none of them.');
+          for (const n of r.notes || []) lines.push('', n);
+          for (const p of patches) {
+            const issue = p.issue ? ' · [#' + p.issue + '](' + p.issueLink + ')' + (p.issueStatus ? ' ' + p.issueStatus : '') : '';
+            const mr = p.mergeRequest ? ' · MR ' + p.mergeRequest + (p.mergeRequestState ? ' ' + p.mergeRequestState : '') : '';
+            lines.push('', '- ' + (ICON[p.status] || '🟠') + ' **' + p.package + '**' + (p.installed ? ' ' + p.installed : '') + ': ' + (p.description || p.source) + issue + mr);
+            lines.push('  - ' + (p.status === 'ok' ? '' : '**' + p.status + '**: ') + p.advice);
+            for (const n of p.notes) lines.push('  - ' + n);
+          }
+          if (patches.length) {
+            lines.push('', r.updates
+              ? r.updateError
+                ? 'composer update of the patched packages failed, so the patches were only checked against the installed versions:\n\n```\n' + r.updateError + '\n```'
+                : 'Checked against the installed versions and the ones composer update brings for the patched packages (as composer.json allows).'
+              : 'Checked against the installed versions only.');
+          }
+
+          return {
+            health,
+            patches,
+            totals: { patches: patches.length, broken, attention, ok: patches.length - broken - attention },
+            summary: lines.join('\n'),
+            title: site.host + ': ' + headline,
+            subject: (broken ? '[Broken] ' : '[Patches] ') + site.host + ': ' + headline,
+          };
+        context:
+          run: '{= checkRun =}'
+          site: '{= site =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: health
+        value: '{{ result.health }}'
+    - group: variable
+      name: set
+      params:
+        name: patches
+        value: '{= result.patches =}'
+    - group: variable
+      name: set
+      params:
+        name: totals
+        value: '{= result.totals =}'
+
+    # One open alert per site: raised again it counts up, and a run with nothing to do closes it.
+    - group: flow
+      name: ifConditional
+      label: A patch no longer applies
+      params:
+        firstOperand: '{{ health }}'
+        compareAs: string
+        operator: eq
+        secondOperand: broken
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: critical
+              key: '{{ site.alertKey }}'
+    - group: flow
+      name: elseIfConditional
+      label: Something to do
+      params:
+        firstOperand: '{{ health }}'
+        compareAs: string
+        operator: eq
+        secondOperand: attention
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: warning
+              key: '{{ site.alertKey }}'
+    - group: flow
+      name: elseConditional
+      label: All fine
+      params:
+        actions:
+          - group: alert
+            name: resolve
+            params:
+              key: '{{ site.alertKey }}'
+
+    - group: flow
+      name: ifConditional
+      label: Email the summary
+      params:
+        firstOperand: '{{ health }}'
+        compareAs: string
+        operator: neq
+        secondOperand: ok
+        actions:
+          - group: flow
+            name: ifConditional
+            params:
+              firstOperand: '{{ emailTo }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: email
+                  name: send
+                  params:
+                    host: '{{ _env.SMTP_HOST }}'
+                    port: '{{ _env.SMTP_PORT }}'
+                    user: '{{ _env.SMTP_USER }}'
+                    pass: '{{ _env.SMTP_PASS }}'
+                    from: '{{ _env.SMTP_FROM }}'
+                    to: '{{ emailTo }}'
+                    subject: '{{ result.subject }}'
+                    text: '{{ summary }}'
