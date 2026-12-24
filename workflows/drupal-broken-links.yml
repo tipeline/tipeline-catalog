@@ -1,0 +1,742 @@
+version: 1.0.0
+name: 'Drupal: Broken links in a site''s content'
+description: |
+  Finds the broken links and images in a Drupal site's content: in body and other text fields, link fields, paragraphs, blocks, taxonomy terms and menu links. Returns each broken link with why it's broken (page not found, missing file, deleted or unpublished content, 404 or an unreachable site) and every page that uses it, with its edit link, plus a summary grouped by page.
+
+  Links to the site itself are checked by Drupal (its routes, path aliases, redirects and the files on disk), so they're right even when the server can't reach its own address; links to other sites are requested from the server, ten at a time. Sites that refuse link checkers (403, 429, sign-in pages) are listed apart, as links to check by hand, not as broken. Unpublished content isn't scanned unless you ask. Meant to run on a schedule, say weekly: when it finds broken links it raises an alert in Tipeline (Needs you) and can email the summary; the first run that finds none closes the alert. It only reads; it doesn't change any content.
+
+  Needs the Drush plugin (group drush) from the hub, Drush on the site's server, Drupal 10 or 11, and outgoing internet access on the server for the links to other sites. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+author: Tipeline
+tags: [drupal, drush, links, broken-links, dead-links, link-checker, linkchecker, '404', not-found, images, missing-files, content, seo, audit, monitoring, alert, weekly]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: boolean
+      name: checkExternal
+      label: Check links to other sites
+      description: Off = only links within the site (pages, files, content) are checked, which is fast and needs no internet on the server.
+      value: true
+      visibility: public
+    - type: number
+      name: maxExternal
+      label: Most links to other sites
+      description: How many distinct links to other sites to check at most (ten at a time, each up to 25 seconds). The rest are counted as not checked.
+      value: 1000
+      visibility: public
+    - type: boolean
+      name: includeUnpublished
+      label: Include unpublished content
+      description: On = also scan unpublished content, terms, blocks and disabled menu links. Off = only what visitors can see.
+      value: false
+      visibility: public
+    - type: string
+      name: ignore
+      label: Leave out links containing
+      description: Text that marks links to skip, comma separated, e.g. linkedin.com, /user/login. Empty = none.
+      value: ''
+      visibility: public
+    - type: string
+      name: otherHosts
+      label: Other addresses of the site
+      description: Other host names that are this same site, comma separated, e.g. old.example.com. The site address with and without www is always included.
+      value: ''
+      visibility: public
+    - type: string
+      name: emailTo
+      label: Email to
+      description: Email address to send the summary to when there are broken links. Empty = no email, only the alert and the results.
+      value: ''
+      visibility: public
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many broken links there are and where, grouped by page, in a few lines of Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: number
+      name: count
+      label: Broken links
+      description: How many distinct links are broken (one link used on many pages counts once).
+      value: 0
+      visibility: public
+      output: true
+    - type: array
+      name: links
+      label: Broken
+      description: 'One item per broken link: url, kind (internal, file, content or external), reason, code (the HTTP status, for other sites), usedOn (title, what, page, edit, field, lang; up to 25) and usedOnCount.'
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: blocked
+      label: Couldn't check
+      description: Links to sites that refused the check (403, 429, sign-in pages), in the same shape as Broken. Check them by hand.
+      value: []
+      visibility: public
+      output: true
+    - type: object
+      name: stats
+      label: Checked
+      description: 'What was scanned: items, links, internal, external, externalNotChecked, seconds.'
+      value: {}
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: site, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: checkRun, value: {}, visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    # The same site inputs in every Drupal workflow: what's typed in wins,
+    # else ~/.tipeline/.env, so one workflow serves many sites (and apps).
+    - group: script
+      name: runScript
+      label: Work out which site
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          const isOn = (v) => v === true || String(v).trim().toLowerCase() === 'true';
+          const list = (v) => String(v ?? '').split(/[,\n]/).map((t) => t.trim()).filter(Boolean);
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\/[^\s]+$/i.test(url)) throw new Error('The site address must start with https:// or http:// and have no spaces, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '').toLowerCase();
+
+          // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+          const hostText = pick(input.sshHost, env.sshHost);
+          if (!hostText) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+          const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+          const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
+          const checkExternal = isOn(input.checkExternal);
+          const maxExternal = Math.round(Number(input.maxExternal));
+          if (checkExternal && !(maxExternal >= 1 && maxExternal <= 20000)) throw new Error('"Most links to other sites" must be between 1 and 20000, not ' + input.maxExternal + '.');
+
+          // Hosts that are this site: the address with and without www, plus the ones typed in
+          // (a full address is fine too: only its host is kept).
+          const bare = host.replace(/^www\./, '');
+          const hosts = [...new Set([host, bare, 'www.' + bare, ...list(input.otherHosts).map((h) => h.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '').toLowerCase())])];
+
+          const cfg = {
+            siteUrl: url,
+            hosts,
+            ignore: list(input.ignore).map((t) => t.toLowerCase()),
+            unpublished: isOn(input.includeUnpublished),
+            external: checkExternal,
+            maxExternal: checkExternal ? maxExternal : 0,
+          };
+
+          // Runs inside Drupal (drush php:eval), so it can use Drupal's router, path aliases,
+          // redirects, stream wrappers and its Guzzle client. Prints one TIPELINE_JSON= line.
+          const CHECK_PHP = String.raw`
+          $out = ['links' => [], 'blocked' => [], 'stats' => []];
+          $started = microtime(TRUE);
+          try {
+            $etm = \Drupal::entityTypeManager();
+            $efm = \Drupal::service('entity_field.manager');
+            $mh = \Drupal::moduleHandler();
+            $basePath = rtrim((string) parse_url($cfg['siteUrl'], PHP_URL_PATH), '/');
+            $filesBase = '/' . trim(\Drupal\Core\StreamWrapper\PublicStream::basePath(), '/');
+            $links = [];
+            $seenUse = [];
+
+            // One entry per distinct link, with up to 25 of the places that use it.
+            $add = function ($kind, $target, $shown, $use) use (&$links, &$seenUse) {
+              $key = $kind . ' ' . $target;
+              if (!isset($links[$key])) {
+                $links[$key] = ['url' => $shown, 'kind' => $kind, 'target' => $target, 'usedOn' => [], 'usedOnCount' => 0];
+              }
+              $useKey = $key . '|' . $use['type'] . ':' . $use['id'] . ':' . $use['lang'] . ':' . $use['field'];
+              if (isset($seenUse[$useKey])) return;
+              $seenUse[$useKey] = TRUE;
+              $links[$key]['usedOnCount']++;
+              if (count($links[$key]['usedOn']) < 25) $links[$key]['usedOn'][] = $use;
+            };
+
+            $stripBase = function ($p) use ($basePath) {
+              if ($basePath !== '' && ($p === $basePath || strpos($p, $basePath . '/') === 0)) $p = substr($p, strlen($basePath));
+              return $p === '' ? '/' : $p;
+            };
+
+            // Sorts a link into internal (a path on this site), content (entity:node/5),
+            // external, or nothing to check (anchors, mailto:, tel:, route:<nolink>...).
+            $classify = function ($raw, $use) use ($add, $cfg, $stripBase) {
+              $u = trim(html_entity_decode((string) $raw, ENT_QUOTES | ENT_HTML5));
+              if ($u === '' || $u[0] === '#') return;
+              $lower = strtolower($u);
+              foreach ($cfg['ignore'] as $i) if ($i !== '' && strpos($lower, $i) !== FALSE) return;
+              if (strpos($u, '//') === 0) $u = 'https:' . $u;
+              if (preg_match('/^([a-z][a-z0-9+.-]*):/i', $u, $m)) {
+                $scheme = strtolower($m[1]);
+                if ($scheme === 'http' || $scheme === 'https') {
+                  $host = strtolower((string) parse_url($u, PHP_URL_HOST));
+                  if ($host === '') return;
+                  if (in_array($host, $cfg['hosts'], TRUE)) {
+                    $add('internal', $stripBase((string) parse_url($u, PHP_URL_PATH)), $u, $use);
+                  }
+                  else {
+                    $add('external', preg_replace('/#.*$/', '', $u), $u, $use);
+                  }
+                }
+                elseif ($scheme === 'entity') {
+                  $add('content', substr($u, 7), $u, $use);
+                }
+                elseif ($scheme === 'internal' || $scheme === 'base') {
+                  $p = (string) parse_url('/' . ltrim(substr($u, strlen($scheme) + 1), '/'), PHP_URL_PATH);
+                  if ($p !== '') $add('internal', $p, substr($u, strlen($scheme) + 1), $use);
+                }
+                return;
+              }
+              $p = (string) parse_url($u, PHP_URL_PATH);
+              if ($p === '') return;
+              if ($p[0] !== '/') $p = '/' . $p;
+              $add('internal', $stripBase($p), $u, $use);
+            };
+
+            // A paragraph belongs to the page it's on; one left over from an older
+            // revision (its parent no longer points at it) isn't shown, so it's skipped.
+            $ownerOf = function ($e) {
+              for ($i = 0; $e && $e->getEntityTypeId() === 'paragraph' && $i < 10; $i++) {
+                $parent = $e->getParentEntity();
+                $field = $e->get('parent_field_name')->value;
+                if (!$parent || !$field || !$parent->hasField($field)) return NULL;
+                $ids = array_map('strval', array_column($parent->get($field)->getValue(), 'target_id'));
+                if (!in_array((string) $e->id(), $ids, TRUE)) return NULL;
+                $e = $parent;
+              }
+              return $e;
+            };
+
+            $isPublished = function ($e) {
+              return !($e instanceof \Drupal\Core\Entity\EntityPublishedInterface) || $e->isPublished();
+            };
+
+            $useOf = function ($owner, $lang) use ($isPublished) {
+              if ($owner instanceof \Drupal\Core\Entity\TranslatableInterface && $owner->hasTranslation($lang)) $owner = $owner->getTranslation($lang);
+              $type = $owner->getEntityTypeId();
+              $page = '';
+              $edit = '';
+              try {
+                if (!in_array($type, ['menu_link_content', 'block_content'], TRUE) && $owner->hasLinkTemplate('canonical')) $page = $owner->toUrl('canonical', ['absolute' => TRUE])->toString();
+              } catch (\Throwable $t) {}
+              try {
+                if ($owner->hasLinkTemplate('edit-form')) $edit = $owner->toUrl('edit-form', ['absolute' => TRUE])->toString();
+              } catch (\Throwable $t) {}
+              $what = (string) $owner->getEntityType()->getSingularLabel();
+              if ($type === 'node') $what = (string) $owner->type->entity?->label() ?: $what;
+              if ($type === 'menu_link_content') $what = 'Menu link (' . $owner->getMenuName() . ')';
+              return ['type' => $type, 'id' => (string) $owner->id(), 'lang' => (string) $lang, 'title' => mb_substr(trim((string) $owner->label()), 0, 120), 'what' => $what, 'page' => $page, 'edit' => $edit, 'field' => '', 'published' => $isPublished($owner)];
+            };
+
+            // Every text and link field of the entity types visitors see content from.
+            $fieldsOf = [];
+            foreach (['text_long', 'text_with_summary', 'text', 'link'] as $ft) {
+              foreach ($efm->getFieldMapByFieldType($ft) as $et => $fields) {
+                foreach (array_keys($fields) as $fn) $fieldsOf[$et][$fn] = $ft;
+              }
+            }
+            $xpathQuery = '//a[@href]|//img[@src]|//iframe[@src]|//source[@src]|//video[@src]|//audio[@src]|//embed[@src]';
+            $items = 0;
+            foreach (['node', 'taxonomy_term', 'block_content', 'menu_link_content', 'paragraph'] as $et) {
+              if (empty($fieldsOf[$et]) || !$etm->hasDefinition($et)) continue;
+              $storage = $etm->getStorage($et);
+              $query = $storage->getQuery()->accessCheck(FALSE);
+              $or = $query->orConditionGroup();
+              foreach (array_keys($fieldsOf[$et]) as $fn) $or->exists($fn);
+              $ids = array_values($query->condition($or)->execute());
+              foreach (array_chunk($ids, 50) as $chunk) {
+                foreach ($storage->loadMultiple($chunk) as $e) {
+                  $items++;
+                  $owner = $ownerOf($e);
+                  if (!$owner) continue;
+                  if (!$cfg['unpublished'] && !$isPublished($e)) continue;
+                  $langs = $e instanceof \Drupal\Core\Entity\TranslatableInterface ? array_keys($e->getTranslationLanguages()) : [$e->language()->getId()];
+                  foreach ($langs as $lang) {
+                    $t = $e instanceof \Drupal\Core\Entity\TranslatableInterface ? $e->getTranslation($lang) : $e;
+                    $use = NULL;
+                    foreach ($fieldsOf[$et] as $fn => $ft) {
+                      if (!$t->hasField($fn) || $t->get($fn)->isEmpty()) continue;
+                      if ($use === NULL) $use = $useOf($owner, $lang);
+                      if (!$cfg['unpublished'] && !$use['published']) break;
+                      $fieldUse = $use;
+                      $fieldUse['field'] = (string) $t->get($fn)->getFieldDefinition()->getLabel();
+                      unset($fieldUse['published']);
+                      foreach ($t->get($fn) as $item) {
+                        if ($ft === 'link') {
+                          $classify((string) $item->uri, $fieldUse);
+                          continue;
+                        }
+                        foreach ($ft === 'text_with_summary' ? ['value', 'summary'] : ['value'] as $prop) {
+                          $html = (string) $item->get($prop)->getValue();
+                          if ($html === '' || (stripos($html, 'href') === FALSE && stripos($html, 'src') === FALSE)) continue;
+                          $xpath = new \DOMXPath(\Drupal\Component\Utility\Html::load($html));
+                          foreach ($xpath->query($xpathQuery) as $node) {
+                            $classify($node->getAttribute($node->hasAttribute('href') ? 'href' : 'src'), $fieldUse);
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                $storage->resetCache($chunk);
+              }
+            }
+
+            // Links to the site: an entity link (entity:node/5) or route that no longer
+            // finds its content, or content that's unpublished (visitors get "access denied").
+            $checkEntity = function ($type, $id) use ($etm, $isPublished) {
+              if (!$etm->hasDefinition($type)) return ['broken', 'unknown kind of content: ' . $type];
+              $target = $etm->getStorage($type)->load($id);
+              if (!$target) return ['broken', 'deleted content (' . $type . ' ' . $id . ')'];
+              if (!$isPublished($target)) return ['broken', 'unpublished, so visitors get "access denied"'];
+              return ['ok', ''];
+            };
+            $checkPath = function ($p) use ($filesBase, $mh, $checkEntity) {
+              $p = rawurldecode($p);
+              $safe = strpos($p, '..') === FALSE;
+              if ($safe && strpos($p, $filesBase . '/') === 0) {
+                $rel = substr($p, strlen($filesBase) + 1);
+                // An image style's copy is made on the first visit: check its original.
+                if (preg_match('#^styles/[^/]+/(public|private)/(.+)$#', $rel, $m)) return file_exists($m[1] . '://' . $m[2]) ? ['ok', ''] : ['broken', 'missing file'];
+                return file_exists('public://' . $rel) ? ['ok', ''] : ['broken', 'missing file'];
+              }
+              if ($safe && strpos($p, '/system/files/') === 0) {
+                if (!\Drupal::service('stream_wrapper_manager')->isValidScheme('private')) return ['broken', 'private files aren\'t set up on the site'];
+                $rel = preg_replace('#^styles/[^/]+/private/#', '', substr($p, strlen('/system/files/')));
+                return file_exists('private://' . $rel) ? ['ok', ''] : ['broken', 'missing file'];
+              }
+              if ($safe && $p !== '/' && is_file(DRUPAL_ROOT . $p)) return ['ok', ''];
+              $url = \Drupal::pathValidator()->getUrlIfValidWithoutAccessCheck($p);
+              if (!$url || !$url->isRouted()) {
+                if ($mh->moduleExists('redirect')) {
+                  try {
+                    $langcode = \Drupal::languageManager()->getDefaultLanguage()->getId();
+                    if (\Drupal::service('redirect.repository')->findMatchingRedirect(ltrim($p, '/'), [], $langcode)) return ['ok', ''];
+                  } catch (\Throwable $t) {}
+                }
+                return ['broken', 'page not found'];
+              }
+              if (preg_match('/^entity\.([a-z0-9_]+)\.canonical$/', $url->getRouteName(), $m)) {
+                $id = $url->getRouteParameters()[$m[1]] ?? NULL;
+                if ($id !== NULL) return $checkEntity($m[1], $id);
+              }
+              return ['ok', ''];
+            };
+
+            $internal = 0;
+            foreach ($links as $key => $l) {
+              if ($l['kind'] === 'external') continue;
+              $internal++;
+              if ($l['kind'] === 'content') {
+                [$type, $id] = array_pad(explode('/', $l['target'], 2), 2, '');
+                $res = $checkEntity($type, $id);
+              }
+              else {
+                $res = $checkPath($l['target']);
+                $p = rawurldecode($l['target']);
+                if (strpos($p, $filesBase . '/') === 0 || strpos($p, '/system/files/') === 0) $links[$key]['kind'] = 'file';
+              }
+              $links[$key]['status'] = $res[0];
+              $links[$key]['reason'] = $res[1];
+            }
+
+            // Links to other sites: requested from the server, ten at a time, taking turns
+            // between sites so no site gets them all at once. The body is dropped once the
+            // headers are in (after any redirects), so a GET costs little.
+            $externalKeys = array_keys(array_filter($links, fn ($l) => $l['kind'] === 'external'));
+            $byHost = [];
+            foreach ($externalKeys as $key) $byHost[strtolower((string) parse_url($links[$key]['target'], PHP_URL_HOST))][] = $key;
+            $turns = [];
+            for ($i = 0; $byHost; $i++) {
+              foreach ($byHost as $h => $keys) {
+                if (isset($keys[$i])) $turns[] = $keys[$i];
+                else unset($byHost[$h]);
+              }
+            }
+            $toCheck = array_slice($turns, 0, (int) $cfg['maxExternal']);
+            $codes = [];
+            $errors = [];
+            // A site that refuses three checks and lets none through (bot protection: 403,
+            // 429) isn't asked again in this run; its other links are listed as refused too.
+            $refusals = [];
+            $answered = [];
+            $hostOf = fn ($key) => strtolower((string) parse_url($links[$key]['target'], PHP_URL_HOST));
+            $note = function ($key, $code) use (&$codes, &$refusals, &$answered, $hostOf) {
+              $codes[$key] = $code;
+              if (in_array($code, [403, 429, 999], TRUE)) $refusals[$hostOf($key)] = ($refusals[$hostOf($key)] ?? 0) + 1;
+              elseif ($code < 400) $answered[$hostOf($key)] = TRUE;
+            };
+            $client = \Drupal::httpClient();
+            $runPool = function ($keys, $extra) use ($client, $links, &$codes, &$errors, &$refusals, &$answered, $hostOf, $note) {
+              $requests = function () use ($keys, $extra, $client, $links, &$codes, &$refusals, &$answered, $hostOf, $note) {
+                foreach ($keys as $key) {
+                  $h = $hostOf($key);
+                  if (($refusals[$h] ?? 0) >= 3 && empty($answered[$h])) {
+                    $codes[$key] = -1;
+                    continue;
+                  }
+                  yield $key => function () use ($client, $key, $links, $extra, $note) {
+                    return $client->requestAsync('GET', $links[$key]['target'], $extra + [
+                      'http_errors' => FALSE,
+                      'allow_redirects' => ['max' => 8],
+                      'connect_timeout' => 10,
+                      'timeout' => 25,
+                      'headers' => [
+                        'User-Agent' => 'Mozilla/5.0 (compatible; TipelineLinkCheck/1.0; +https://tipeline.com)',
+                        'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8',
+                      ],
+                      'on_headers' => function ($response) use ($key, $note) {
+                        $code = $response->getStatusCode();
+                        if ($code < 300 || $code >= 400) {
+                          $note($key, $code);
+                          throw new \RuntimeException('headers read');
+                        }
+                      },
+                    ]);
+                  };
+                }
+              };
+              $pool = new \GuzzleHttp\Pool($client, $requests(), [
+                'concurrency' => 10,
+                'fulfilled' => function ($response, $key) use (&$codes, $note) {
+                  if (!isset($codes[$key])) $note($key, $response->getStatusCode());
+                },
+                'rejected' => function ($reason, $key) use (&$codes, &$errors) {
+                  if (!isset($codes[$key])) $errors[$key] = $reason instanceof \Throwable ? $reason->getMessage() : (string) $reason;
+                },
+              ]);
+              $pool->promise()->wait();
+            };
+            if ($toCheck) {
+              $runPool($toCheck, []);
+              // A site that leaves out its intermediate certificate still opens in browsers,
+              // which fetch the missing one; asked again without checking the certificate,
+              // its answer decides. Expired or mismatched certificates stay broken.
+              $chain = array_keys(array_filter($errors, fn ($m) => preg_match('/local issuer|verify the first certificate|certificate chain/i', $m)));
+              if ($chain) {
+                foreach ($chain as $key) unset($errors[$key]);
+                $runPool($chain, ['verify' => FALSE]);
+              }
+            }
+            foreach ($toCheck as $key) {
+              $code = $codes[$key] ?? NULL;
+              if ($code === NULL) {
+                $msg = $errors[$key] ?? 'no answer';
+                $reason = stripos($msg, 'resolve host') !== FALSE ? 'the domain doesn\'t exist'
+                  : (stripos($msg, 'timed out') !== FALSE ? 'no answer in 25 seconds'
+                  : (stripos($msg, 'expired') !== FALSE ? 'its certificate has expired'
+                  : (preg_match('/SSL|certificate/i', $msg) ? 'certificate problem'
+                  : (stripos($msg, 'refused') !== FALSE ? 'connection refused'
+                  : (stripos($msg, 'redirects') !== FALSE ? 'too many redirects' : mb_substr(preg_replace('/\s+/', ' ', $msg), 0, 160))))));
+                $links[$key]['status'] = 'broken';
+                $links[$key]['reason'] = $reason;
+              }
+              elseif ($code === -1) {
+                $links[$key]['status'] = 'blocked';
+                $links[$key]['reason'] = 'not asked: the site refused the checks before';
+                $code = NULL;
+              }
+              elseif ($code < 400) {
+                $links[$key]['status'] = 'ok';
+              }
+              elseif (in_array($code, [401, 403, 405, 406, 429, 451, 999], TRUE)) {
+                $links[$key]['status'] = 'blocked';
+                $links[$key]['reason'] = $code === 429 ? 'the site asked to slow down (429)' : ($code === 401 ? 'needs a sign-in (401)' : 'the site refused the check (' . $code . ')');
+              }
+              else {
+                $links[$key]['status'] = 'broken';
+                $links[$key]['reason'] = $code === 404 ? 'not found (404)' : ($code === 410 ? 'gone (410)' : ($code >= 500 ? 'server error (' . $code . '), maybe for a while' : 'error ' . $code));
+              }
+              $links[$key]['code'] = $code;
+            }
+
+            foreach ($links as $l) {
+              $status = $l['status'] ?? 'unchecked';
+              if ($status !== 'broken' && $status !== 'blocked') continue;
+              $bucket = $status === 'broken' ? 'links' : 'blocked';
+              if (count($out[$bucket]) >= 1000) { $out['more'][$bucket] = ($out['more'][$bucket] ?? 0) + 1; continue; }
+              $out[$bucket][] = ['url' => $l['url'], 'kind' => $l['kind'], 'reason' => $l['reason'], 'code' => $l['code'] ?? NULL, 'usedOn' => $l['usedOn'], 'usedOnCount' => $l['usedOnCount']];
+            }
+            $out['stats'] = [
+              'items' => $items,
+              'links' => count($links),
+              'internal' => $internal,
+              'external' => count($toCheck),
+              'externalNotChecked' => count($externalKeys) - count($toCheck),
+              'seconds' => (int) round(microtime(TRUE) - $started),
+            ];
+          } catch (\Throwable $e) {
+            $out['error'] = get_class($e) . ': ' . $e->getMessage();
+          }
+          echo "\nTIPELINE_JSON=" . json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+          `;
+
+          // The settings go in as a single-quoted PHP string holding JSON.
+          const cfgPhp = "$cfg = json_decode('" + JSON.stringify(cfg).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "', TRUE);";
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshPort,
+            sshUser,
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
+            projectDir,
+            external: checkExternal,
+            maxExternal: cfg.maxExternal,
+            phpArgs: [cfgPhp + '\n' + CHECK_PHP],
+            alertKey: 'drupal-broken-links-' + host,
+          };
+        context:
+          input:
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+            checkExternal: '{= checkExternal =}'
+            maxExternal: '{= maxExternal =}'
+            includeUnpublished: '{= includeUnpublished =}'
+            ignore: '{{ ignore }}'
+            otherHosts: '{{ otherHosts }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
+      destination: site
+
+    - group: ssh
+      name: connect
+      params:
+        config:
+          host: '{{ site.sshHost }}'
+          port: '{= site.sshPort =}'
+          username: '{{ site.sshUser }}'
+          privateKeyPath: '{{ site.sshKeyPath }}'
+          passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+      destination: connection
+
+    # Carries on when it fails, so the connection is closed first; Sum up ends the run with the reason.
+    - group: drush
+      name: run
+      label: Check the links
+      params:
+        connection: '{= connection =}'
+        projectDir: '{{ site.projectDir }}'
+        uri: '{{ site.url }}'
+        command: php:eval
+        args: '{= site.phpArgs =}'
+      destination: checkRun
+      onError: continue
+
+    - group: ssh
+      name: close
+      params:
+        connection: '{= connection =}'
+
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const out = String(run?.stdout || '');
+          const line = out.split('\n').find((l) => l.startsWith('TIPELINE_JSON='));
+          if (!line) {
+            throw new Error('Couldn\'t check the links of ' + site.host + '. Check the SSH settings and the project folder; the "Check the links" step shows the error.' + (out.trim() ? ' Drush said: ' + out.trim().slice(-400) : ''));
+          }
+          const r = JSON.parse(line.slice('TIPELINE_JSON='.length));
+          if (r.error) throw new Error('The link check failed on ' + site.host + ': ' + r.error);
+
+          const links = r.links || [];
+          const blocked = r.blocked || [];
+          const more = r.more || {};
+          const stats = r.stats || {};
+          const count = links.length + (Number(more.links) || 0);
+          const n = (x) => Number(x || 0).toLocaleString('en-US');
+          const plural = (x, one, many) => n(x) + ' ' + (Number(x) === 1 ? one : many);
+
+          // Grouped by the page (or block, term, menu link) that has the link.
+          const pages = new Map();
+          for (const l of links) {
+            for (const u of l.usedOn || []) {
+              const key = u.type + ':' + u.id + ':' + u.lang;
+              if (!pages.has(key)) pages.set(key, { use: u, links: [] });
+              const shown = pages.get(key).links;
+              if (!shown.some((x) => x.url === l.url)) shown.push(l);
+            }
+          }
+          const pageCount = pages.size;
+          const headline = count === 0
+            ? 'no broken links'
+            : plural(count, 'broken link', 'broken links') + ' on ' + plural(pageCount, 'page', 'pages');
+
+          const lines = ['**' + site.host + ': ' + headline + '**', ''];
+          const MAX_PAGES = 15;
+          const MAX_LINKS = 5;
+          const sorted = [...pages.values()].sort((a, b) => b.links.length - a.links.length);
+          for (const p of sorted.slice(0, MAX_PAGES)) {
+            const u = p.use;
+            const title = (u.title || u.what + ' ' + u.id).replace(/[[\]]/g, '');
+            const name = u.page ? '[' + title + '](' + u.page + ')' : title;
+            const kind = u.type === 'node' ? '' : ' (' + u.what + ')';
+            const edit = u.edit ? ' · [edit](' + u.edit + ')' : '';
+            const items = p.links.slice(0, MAX_LINKS).map((l) => l.url + ' (' + l.reason + ')');
+            if (p.links.length > MAX_LINKS) items.push('and ' + (p.links.length - MAX_LINKS) + ' more');
+            lines.push('- ' + name + kind + edit + ': ' + items.join('; '));
+          }
+          if (sorted.length > MAX_PAGES) lines.push('- … and ' + plural(sorted.length - MAX_PAGES, 'more page', 'more pages') + ' (see Broken).');
+
+          const notes = [];
+          if (blocked.length) {
+            // "www.expedia.com 132, www.viator.com 79": the sites, most links first.
+            const sites = new Map();
+            for (const l of blocked) {
+              const h = String(l.url).replace(/^https?:\/\//i, '').replace(/[/:?#].*$/, '');
+              sites.set(h, (sites.get(h) || 0) + 1);
+            }
+            const top = [...sites].sort((a, b) => b[1] - a[1]);
+            const named = top.slice(0, 5).map(([h, c]) => h + ' ' + n(c)).join(', ') + (top.length > 5 ? ', …' : '');
+            notes.push('Couldn\'t check ' + plural(blocked.length + (Number(more.blocked) || 0), 'link', 'links') + ' on ' + plural(top.length, 'site', 'sites') + ' that refuse link checkers (' + named + '); check them by hand (see Couldn\'t check).');
+          }
+          if (!site.external) notes.push('Links to other sites weren\'t checked.');
+          else if (stats.externalNotChecked) notes.push(plural(stats.externalNotChecked, 'link', 'links') + ' to other sites weren\'t checked: over the limit of ' + n(site.maxExternal) + '.');
+          if (more.links) notes.push('Only the first 1,000 broken links are listed.');
+          notes.push('Checked ' + plural(stats.links, 'link', 'links') + ' (' + n(stats.internal) + ' within the site, ' + n(stats.external) + ' to other sites) in ' + plural(stats.items, 'item', 'items') + ', in ' + plural(stats.seconds, 'second', 'seconds') + '.');
+          if (count === 0) lines.pop();
+          lines.push('', ...notes);
+
+          return {
+            count,
+            links,
+            blocked,
+            stats,
+            summary: lines.join('\n'),
+            title: site.host + ': ' + headline,
+            subject: '[Broken links] ' + site.host + ': ' + headline,
+          };
+        context:
+          site: '{= site =}'
+          run: '{= checkRun =}'
+      destination: result
+
+    - group: variable
+      name: set
+      params:
+        name: summary
+        value: '{{ result.summary }}'
+    - group: variable
+      name: set
+      params:
+        name: count
+        value: '{= result.count =}'
+    - group: variable
+      name: set
+      params:
+        name: links
+        value: '{= result.links =}'
+    - group: variable
+      name: set
+      params:
+        name: blocked
+        value: '{= result.blocked =}'
+    - group: variable
+      name: set
+      params:
+        name: stats
+        value: '{= result.stats =}'
+
+    # One open alert per site: raised again it counts up, and a clean run closes it.
+    - group: flow
+      name: ifConditional
+      label: Broken links found
+      params:
+        firstOperand: '{= count =}'
+        compareAs: number
+        operator: gt
+        secondOperand: 0
+        actions:
+          - group: alert
+            name: raise
+            params:
+              title: '{{ result.title }}'
+              message: '{{ summary }}'
+              level: warning
+              key: '{{ site.alertKey }}'
+          - group: flow
+            name: ifConditional
+            label: Email the summary
+            params:
+              firstOperand: '{{ emailTo }}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: email
+                  name: send
+                  params:
+                    host: '{{ _env.SMTP_HOST }}'
+                    port: '{{ _env.SMTP_PORT }}'
+                    user: '{{ _env.SMTP_USER }}'
+                    pass: '{{ _env.SMTP_PASS }}'
+                    from: '{{ _env.SMTP_FROM }}'
+                    to: '{{ emailTo }}'
+                    subject: '{{ result.subject }}'
+                    text: '{{ summary }}'
+    - group: flow
+      name: elseConditional
+      label: No broken links
+      params:
+        actions:
+          - group: alert
+            name: resolve
+            params:
+              key: '{{ site.alertKey }}'

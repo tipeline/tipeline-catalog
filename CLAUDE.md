@@ -403,7 +403,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 34 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
+- 23 plugins (versions in each `index.mjs`) and 35 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations), `slack` (1.1.0, first released 2026-12-12, with a setup guide and app manifest), `github` (1.1.0, first released 2026-12-14, 42 actions with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
@@ -552,7 +552,8 @@ plugin's docs examples and every plugin step in every YAML against that action's
   The maintainer ran 1.0.2 in the desktop app, installed from the Local Hub, against staging and `jdeg/ticoguide`:
   easy_breadcrumb #3493554 MR !139 as draft https://github.com/jdeg/ticoguide/pull/5 (kept open). Checks that a patch
   applies, not that the patched module works: that's the PR's review and a staging deploy.
-- New, not released (2026-12-22, branch `feat/drupal-patch-check`): workflow `drupal-patch-check` 1.0.0. Reads every
+- Released 2026-12-22 (catalog https://github.com/tipeline/tipeline-catalog/pull/54 and https://github.com/tipeline/tipeline-catalog/pull/55,
+  hub https://github.com/tipeline/tipeline-hub/pull/34): workflow `drupal-patch-check` 1.0.1 with `drupal-patch-pull-request` 1.0.3. 1.0.0: reads every
   patch from the server's project folder (composer.json `extra.patches` and the patches file, no GitHub), looks up
   each patch's issue (drupal.org, or GitLab first for the package's project; MR state from merge request links and
   this catalog's `-mr-<n>` file names), runs `composer install --no-plugins` in a temporary folder (so packages are
@@ -570,6 +571,36 @@ plugin's docs examples and every plugin step in every YAML against that action's
   from the Local Hub. 1.0.1 (and `drupal-patch-pull-request` 1.0.3): GitLab's `state::rtbc` reads "RTBC", not "Rtbc".
   The maintainer then ran 1.0.0 and 1.0.1 in the desktop app (2026-12-22), installed from the Local Hub, against the
   main fixture: every status, RTBC, the alert raised and then updated. On `hub-release.json`.
+- New, merged into dev (2026-12-23, https://github.com/tipeline/tipeline-catalog/pull/56), not released: workflow `drupal-broken-links` 1.0.0, the first
+  content workflow. One `drush php:eval` reads the links in text, text-with-summary and link fields of nodes, terms,
+  blocks, menu links and paragraphs (a paragraph counts for the page it's on; one from an older revision is skipped),
+  every translation, published only unless asked. Links to the site are checked inside Drupal: path validator (aliases,
+  language prefixes, routes), `redirect` module, public/private files on disk (image-style copies by their original),
+  unpublished or deleted targets, `entity:` links. Links to other sites: Guzzle Pool from the server, 10 at a time,
+  taking turns between hosts, GET dropped after the headers; a host that refuses 3 times with no success (403, 429) isn't
+  asked again; "unable to verify the first certificate" (a missing intermediate, which browsers work around) is retried
+  without verification. 401/403/429 go to "Couldn't check", not broken. Alert warning, resolved when clean; optional
+  email. Run by Claude from the CLI against staging (port 2223): 383 links in 4 seconds, 24 broken, each checked by hand
+  (15 internal 404s, 8 sinac.go.cr 404s, a dead domain); Expedia and Viator refuse link checkers. Then a temporary node
+  and menu links with crafted links (unpublished, deleted, missing file, existing file and style copy, www and http
+  addresses, `entity:` link, 410, expired certificate, ignored), "include unpublished", external off, the clean path
+  (alert resolved, then raised again), a wrong folder. Test content deleted. The maintainer then ran it in the desktop
+  app (2026-12-23), installed from the Local Hub, against staging. On `hub-release.json`. Not run: email.
+- New, not released (2026-12-23, branch `feat/drupal-ops-broken-links`):
+  `drupal-check-all-sites` 1.7.0 adds "Check links too" (`checkLinks`, off by default: links to other sites make it
+  slow on big sites). It runs the broken links PHP per site and adds `brokenLinks` and `brokenLinkPages` to each row
+  (null when off), a warning, and `totals.brokenLinks` (sites with broken links). The PHP is a copy of
+  `drupal-broken-links`'s `CHECK_PHP` (a hub workflow can't call another); `test/shared-code.test.mjs` fails when
+  the two differ. App `drupal-ops` 1.11.0: a "Broken links" check button on the Site page (runnable `brokenLinks`,
+  the row's settings), every button waits for it, and "Broken links" in the Sites table's row details. The app's
+  "Check all sites" leaves links off; a scheduled run with it on fills the figure in. Run by Claude from the CLI:
+  check-all-sites with a JSON list (staging and dev, links on: 24 broken links on 14 pages each, 19 s; links off:
+  the step skipped; list only). The app passes `check` and Core's `parseAppSource` (hub refs resolved). The maintainer
+  then installed app 1.11.0 and check-all-sites 1.7.0 in the desktop app from the Local Hub (2026-12-23) and ran the check
+  with links on (both Docker sites: 24 broken links on 14 pages). Desktop issues it found, fixed in tipeline
+  https://github.com/tipeline/tipeline/pull/49 (merged into dev, not in a Core release): the Apps list didn't say which
+  hub an app came from (two Drupal Ops read the same), "Plugins it needs" read as if a kept plugin weren't installed,
+  and a boolean input's label always said "True".
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
