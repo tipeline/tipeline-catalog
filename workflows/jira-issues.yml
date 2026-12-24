@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Jira: Issues matching a JQL search'
 description: |
   Jira issues matching a JQL search, or the unresolved issues of a project when no JQL is
@@ -58,7 +58,7 @@ pipeline:
       output: true
 
     # Working data
-    - { type: string, name: jiraAuth, value: '', visibility: private }
+    - { type: string, name: jiraAuth, value: '', secret: true, visibility: private }
     - { type: string, name: search, value: '', visibility: private }
     - { type: array, name: found, value: [], visibility: private }
     - { type: object, name: result, value: {}, visibility: private }

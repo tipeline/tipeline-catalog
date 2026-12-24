@@ -403,7 +403,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 35 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
+- 23 plugins (versions in each `index.mjs`) and 36 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations), `slack` (1.1.0, first released 2026-12-12, with a setup guide and app manifest), `github` (1.1.0, first released 2026-12-14, 42 actions with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
@@ -601,6 +601,29 @@ plugin's docs examples and every plugin step in every YAML against that action's
   https://github.com/tipeline/tipeline/pull/49 (merged into dev, not in a Core release): the Apps list didn't say which
   hub an app came from (two Drupal Ops read the same), "Plugins it needs" read as if a kept plugin weren't installed,
   and a boolean input's label always said "True".
+- New, not released (2026-12-23, branch `feat/drupal-import-from-sheet`): workflow `drupal-import-from-sheet` 1.0.0
+  with `drupal` 1.1.0. Creates and updates nodes from a Google Sheet's rows: columns matched to fields by name or
+  label, or by "Columns to fields"; a row finds its node by the link the last run wrote back, else by "Key column"
+  (a field such as an SKU, or Node ID); only changed fields are PATCHed; dry run on by default; link and status
+  written back (null cells keep what they had). Field types come from `field_config`/`field_storage_config` (config
+  entities can't be filtered in JSON:API, so every page is read) and, for accounts that can't read them, are guessed
+  from one existing node. References by name, title or ID (terms, content, users, media; new terms when the field
+  auto-creates), no images/files/paragraphs. `drupal` 1.1.0 adds `returnErrors` to every action: a site error comes
+  back as `{ error, status }` instead of failing the step, because `onError: continue` loses the message.
+  `test/drupal-import-from-sheet.test.mjs` runs the workflow's scripts against a fake JSON:API site. Run by Claude
+  with a Node harness (the real plugin actions and the workflow's own scripts, not Core) against staging's hotel type
+  and a "Tipeline test" sheet: dry run, import (decimals, integer, date, links, existing and new amenity terms,
+  destination by title, required Body caught), re-run unchanged, price edit, key match after clearing a link,
+  Drupal's 422 written to the sheet, a deleted node. Test nodes and term deleted. Staging now has `jsonapi` and
+  `basic_auth` on, JSON:API writable and an administrator `tipeline_import` (config drift will show it). **Core can't
+  reach staging**: Node doesn't resolve `*.localhost`, and plugin hosts get no `NODE_EXTRA_CA_CERTS`
+  (`hostEnv` in `PluginHosts.ts`), so Caddy's local CA isn't trusted; staging's plain HTTP port forwarded to 127.0.0.1 works. The maintainer ran
+  1.0.0 in the desktop app from the Local Hub (dry run, import); its update failed: an op with no relationship changes
+  had `relationships: null`, and Core can't render null into `{= op.relationships =}`, so the plugin got the template
+  text. 1.0.1 always sends objects, and marks `drupalAuth` `secret` (the Basic header was in run history in plain
+  text; `jira-issues` 1.0.1 and the drupal demo had the same gap). 1.0.1's import, update and unchanged rerun ran in
+  Core from the CLI against staging (http://127.0.0.1:8082), then the maintainer ran 1.0.1 in the desktop app from the
+  Local Hub (update, auth redacted). On `hub-release.json` with `drupal` 1.1.0.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
