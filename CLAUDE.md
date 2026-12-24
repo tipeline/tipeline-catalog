@@ -601,8 +601,9 @@ plugin's docs examples and every plugin step in every YAML against that action's
   https://github.com/tipeline/tipeline/pull/49 (merged into dev, not in a Core release): the Apps list didn't say which
   hub an app came from (two Drupal Ops read the same), "Plugins it needs" read as if a kept plugin weren't installed,
   and a boolean input's label always said "True".
-- New, not released (2026-12-23, branch `feat/drupal-import-from-sheet`): workflow `drupal-import-from-sheet` 1.0.0
-  with `drupal` 1.1.0. Creates and updates nodes from a Google Sheet's rows: columns matched to fields by name or
+- Released 2026-12-24 (catalog https://github.com/tipeline/tipeline-catalog/pull/60, dev → main
+  https://github.com/tipeline/tipeline-catalog/pull/61, hub https://github.com/tipeline/tipeline-hub/pull/36): workflow
+  `drupal-import-from-sheet` 1.0.1 with `drupal` 1.1.0. 1.0.0: Creates and updates nodes from a Google Sheet's rows: columns matched to fields by name or
   label, or by "Columns to fields"; a row finds its node by the link the last run wrote back, else by "Key column"
   (a field such as an SKU, or Node ID); only changed fields are PATCHed; dry run on by default; link and status
   written back (null cells keep what they had). Field types come from `field_config`/`field_storage_config` (config
@@ -615,7 +616,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
   and a "Tipeline test" sheet: dry run, import (decimals, integer, date, links, existing and new amenity terms,
   destination by title, required Body caught), re-run unchanged, price edit, key match after clearing a link,
   Drupal's 422 written to the sheet, a deleted node. Test nodes and term deleted. Staging now has `jsonapi` and
-  `basic_auth` on, JSON:API writable and an administrator `tipeline_import` (config drift will show it). **Core can't
+  `basic_auth` on, JSON:API writable and a test administrator account (config drift will show it). **Core can't
   reach staging**: Node doesn't resolve `*.localhost`, and plugin hosts get no `NODE_EXTRA_CA_CERTS`
   (`hostEnv` in `PluginHosts.ts`), so Caddy's local CA isn't trusted; staging's plain HTTP port forwarded to 127.0.0.1 works. The maintainer ran
   1.0.0 in the desktop app from the Local Hub (dry run, import); its update failed: an op with no relationship changes
