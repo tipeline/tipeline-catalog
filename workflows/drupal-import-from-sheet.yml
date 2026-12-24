@@ -1,0 +1,1298 @@
+version: 1.0.1
+name: 'Drupal: Import a Google Sheet as content'
+description: |
+  Creates and updates Drupal content (nodes) from the rows of a Google Sheet, one row per node, and returns what it did with each row (created, updated, unchanged, skipped or the error), the columns it matched to fields, and a summary. It writes each row's node link and status back into the sheet, so the next run updates the same nodes instead of making new ones.
+
+  You pick the content type and which column goes to which field ("Columns to fields"), or leave that empty and the columns are matched to fields by name or label. A row finds its node by the link the last run wrote, or by "Key column" (an SKU, a code or a title that's already in Drupal), and only the fields that changed are saved, so a run with nothing new saves nothing. "Dry run" (on by default) reads everything and says what it would do without changing the site or the sheet. Text, long text (plain text becomes paragraphs), numbers, yes/no, dates, lists, links, URL alias, author, and references to terms, content, users and media (by name, title or ID; new terms are created when the field allows it) are imported; images, files and paragraphs aren't. Several values in one cell go on separate lines (or, for references, numbers and lists, separated by commas). Empty cells leave a field as it is unless "Empty cells clear the field" is on.
+
+  Needs the Drupal plugin (group drupal) 1.1.0 or later and the Google Sheets plugin (group googlesheets) from the hub. On the site: the core JSON:API and HTTP Basic Authentication modules, with JSON:API allowed to create and update (admin/config/services/jsonapi), and an account that can edit the content type (an administrator can also read the field settings; others get field types guessed from an existing node). In ~/.tipeline/.env: DRUPAL_USER and DRUPAL_PASS (the account), DRUPAL_BASE_URL (the site, unless typed in "Site address"), and GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for the Google sign-in (kept in the global variable googleSheetsToken if it exists).
+author: Tipeline
+tags: [drupal, import, csv, spreadsheet, google-sheets, sheets, nodes, content, bulk, migrate, migration, upsert, sync, create, update, jsonapi, feeds, data-entry]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: spreadsheet
+      label: Spreadsheet
+      description: The Google Sheet's link (copy it from the address bar) or its ID. Its first row holds the column names; every row below it is a node.
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: tab
+      label: Tab
+      description: The tab with the rows, e.g. Hotels. Empty = the first tab.
+      value: ''
+      visibility: public
+    - type: string
+      name: contentType
+      label: Content type
+      description: The content type to import into, by machine name or name, e.g. article or Basic page.
+      value: ''
+      required: true
+      visibility: public
+    - type: string
+      name: fieldMap
+      label: Columns to fields
+      description: 'Which column goes to which field, as Column = field, one per line or separated by commas, e.g. Name = title, Description = body, Price = field_price. A field can be its machine name or its label. Empty = each column goes to the field with the same name or label, and other columns are left out.'
+      value: ''
+      visibility: public
+    - type: string
+      name: keyColumn
+      label: Key column
+      description: A column whose value already identifies a node in Drupal, e.g. SKU (matched with the field it goes to) or Node ID. Rows whose value matches a node update it. Empty = only rows with a link from an earlier run update; the others create new nodes.
+      value: ''
+      visibility: public
+    - type: boolean
+      name: createNew
+      label: Create new nodes
+      description: Off = rows that match no node are skipped.
+      value: true
+      visibility: public
+    - type: boolean
+      name: updateExisting
+      label: Update existing nodes
+      description: Off = rows that match a node are skipped, so the import only adds.
+      value: true
+      visibility: public
+    - type: boolean
+      name: clearEmpty
+      label: Empty cells clear the field
+      description: On = an empty cell empties its field on an existing node (the title is never emptied). Off = empty cells leave the field as it is.
+      value: false
+      visibility: public
+    - type: boolean
+      name: dryRun
+      label: Dry run
+      description: On = only say what would be created and updated; nothing changes on the site or in the sheet. Turn it off to import.
+      value: true
+      visibility: public
+    - type: string
+      name: linkColumn
+      label: Link column
+      description: The column to write each node's link to (added after the last column if the sheet doesn't have it). The next run uses it to find the node again. Empty = don't write links.
+      value: Node link
+      visibility: public
+    - type: string
+      name: statusColumn
+      label: Status column
+      description: The column to write what happened to each row to (Created, Updated, Unchanged, Skipped or the error, with the time). Empty = don't write it.
+      value: Import status
+      visibility: public
+    - type: string
+      name: textFormat
+      label: Text format
+      description: The text format for long text fields, e.g. basic_html or full_html. Empty = the one a field already uses, else basic_html.
+      value: ''
+      visibility: public
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The Drupal site's address, e.g. https://example.com (with its subfolder, if any). Empty = DRUPAL_BASE_URL from ~/.tipeline/.env. The account is always DRUPAL_USER and DRUPAL_PASS from .env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: What was (or, in a dry run, would be) created, updated and skipped, the rows with errors, and the columns matched to fields, in Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: object
+      name: counts
+      label: Counts
+      description: 'How many rows: rows (read), created, updated, unchanged, skipped, errors, blank. In a dry run, created and updated are what would be.'
+      value: {}
+      visibility: public
+      output: true
+    - type: array
+      name: rows
+      label: Rows
+      description: 'One entry per row that isn''t blank: row (its number in the sheet), key, title, action (create, update, unchanged, skip, error), nid, link, changes (the fields that changed) and message.'
+      value: []
+      visibility: public
+      output: true
+    - type: array
+      name: mapping
+      label: Columns matched
+      description: 'Each column that was imported: column, field (machine name), label and type.'
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: string, name: drupalAuth, value: '', secret: true, visibility: private }
+    - { type: object, name: setup, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
+    - { type: object, name: info, value: {}, visibility: private }
+    - { type: array, name: grid, value: [], visibility: private }
+    - { type: array, name: rawGrid, value: [], visibility: private }
+    - { type: object, name: index, value: {}, visibility: private }
+    - { type: object, name: site, value: {}, visibility: private }
+    - { type: object, name: paging, value: {}, visibility: private }
+    - { type: object, name: page, value: {}, visibility: private }
+    - { type: object, name: matched, value: {}, visibility: private }
+    - { type: object, name: plan, value: {}, visibility: private }
+    - { type: object, name: term, value: {}, visibility: private }
+    - { type: object, name: createdTerms, value: {}, visibility: private }
+    - { type: object, name: final, value: {}, visibility: private }
+    - { type: object, name: op, value: {}, visibility: private }
+    - { type: object, name: saved, value: {}, visibility: private }
+    - { type: array, name: done, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    - group: script
+      name: runScript
+      label: Check the inputs
+      params:
+        code: |
+          const address = String(typed || fromEnv || '').trim().replace(/\/+$/, '');
+          if (!address) {
+            throw new Error('Type the site\'s address in "Site address", or set DRUPAL_BASE_URL in ~/.tipeline/.env.');
+          }
+          if (!/^https?:\/\/[^/\s]+/i.test(address)) {
+            throw new Error(`"${address}" isn't a site address: start it with https:// (or http://), e.g. https://example.com.`);
+          }
+          if (!user || !hasPass) {
+            throw new Error('Set DRUPAL_USER and DRUPAL_PASS in ~/.tipeline/.env: the Drupal account that saves the content.');
+          }
+          if (!String(contentType).trim()) throw new Error('Say which content type to import into in "Content type".');
+          return { site: address };
+        context:
+          typed: '{{ siteUrl }}'
+          fromEnv: '{{ _env.DRUPAL_BASE_URL }}'
+          user: '{{ _env.DRUPAL_USER }}'
+          hasPass: '{% if _env.DRUPAL_PASS != blank %}yes{% endif %}'
+          contentType: '{{ contentType }}'
+      destination: setup
+
+    # Basic Auth has no login step: this only base64-encodes "user:password".
+    - group: api
+      name: basicAuth
+      params:
+        username: '{{ _env.DRUPAL_USER }}'
+        password: '{{ _env.DRUPAL_PASS }}'
+      destination: drupalAuth
+
+    - group: api
+      name: auth
+      label: Sign in to Google
+      params:
+        type: oauth2
+        clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+        clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+        scopes:
+          - 'https://www.googleapis.com/auth/spreadsheets'
+        authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+        tokenEndpoint: 'https://oauth2.googleapis.com/token'
+        token: '{= _global.googleSheetsToken =}'
+      destination: googleToken
+
+    # Keeps the sign-in for next time. Skipped (not failed) when the global
+    # variable doesn't exist.
+    - group: variable
+      name: set
+      label: Remember the sign-in
+      onError: continue
+      params:
+        name: _global.googleSheetsToken
+        value: '{= googleToken =}'
+
+    - group: googlesheets
+      name: getSpreadsheet
+      label: Read the spreadsheet's tabs
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ spreadsheet }}'
+      destination: info
+
+    # The rows twice: as shown (text) and as stored (numbers, dates and
+    # checkboxes as values), so each field takes the one that suits it.
+    - group: googlesheets
+      name: getRows
+      label: Read the rows as shown
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ info.id }}'
+        range: '{{ tab }}'
+        headerRow: false
+      destination: grid
+    - group: googlesheets
+      name: getRows
+      label: Read the rows as values
+      params:
+        accessToken: '{{ googleToken.access_token }}'
+        spreadsheetId: '{{ info.id }}'
+        range: '{{ tab }}'
+        headerRow: false
+        valueRender: UNFORMATTED_VALUE
+      destination: rawGrid
+
+    - group: drupal
+      name: apiCall
+      label: Read the site's JSON:API index
+      params:
+        baseUrl: '{{ setup.site }}'
+        auth: 'Basic {{ drupalAuth }}'
+        method: GET
+        path: /jsonapi
+        returnErrors: true
+      destination: index
+
+    # Works out the content type and queues the reads for its fields: the field
+    # settings (config entities can't be filtered, so every page is read) and
+    # one existing node, the fallback when the account can't read the settings.
+    - group: script
+      name: runScript
+      label: Check the site and content type
+      params:
+        code: |
+          const where = `${site}/jsonapi`;
+          if (index?.error !== undefined && !index.links) {
+            if (index.status === 0) throw new Error(`Couldn't reach ${site}: ${index.error}`);
+            if (index.status === 404) {
+              throw new Error(`There's no JSON:API at ${where}: turn on the core JSON:API module (admin/modules), and check "Site address".`);
+            }
+            if (index.status === 401 || index.status === 403) {
+              throw new Error(`${site} refused the sign-in (${index.status}): check DRUPAL_USER and DRUPAL_PASS in ~/.tipeline/.env, and that the HTTP Basic Authentication module is on.`);
+            }
+            throw new Error(index.error);
+          }
+          if (!index?.links) throw new Error(`${where} didn't answer like JSON:API. Check "Site address".`);
+          // JSON:API names the signed-in account under meta.links.me; without it
+          // the site took the request as anonymous.
+          if (!index.meta?.links?.me) {
+            throw new Error(`${site} didn't sign in DRUPAL_USER: turn on the HTTP Basic Authentication module (admin/modules) and check DRUPAL_USER and DRUPAL_PASS in ~/.tipeline/.env.`);
+          }
+
+          const bundles = {};
+          for (const key of Object.keys(index.links)) {
+            const [type, bundle] = key.split('--');
+            if (!bundle) continue;
+            (bundles[type] ??= []).push(bundle);
+          }
+          const nodeTypes = bundles.node ?? [];
+          const plain = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+          const asked = String(contentType).trim();
+          const bundle = nodeTypes.find((b) => b === asked) ?? nodeTypes.find((b) => plain(b) === plain(asked));
+          if (!bundle) {
+            throw new Error(`${site} has no content type "${asked}" that this account can use. Content types: ${nodeTypes.join(', ') || 'none'}.`);
+          }
+
+          const queue = [
+            { key: 'fieldConfig', path: '/jsonapi/field_config/field_config?page[limit]=50' },
+            { key: 'fieldStorage', path: '/jsonapi/field_storage_config/field_storage_config?page[limit]=50' },
+            { key: 'sample', path: `/jsonapi/node/${bundle}?page[limit]=1&sort=-changed`, single: true },
+          ];
+          const [first, ...rest] = queue;
+          return { site: { bundle, bundles }, paging: { ...first, queue: rest, results: {}, errors: {}, pages: 0 } };
+        context:
+          index: '{= index =}'
+          site: '{{ setup.site }}'
+          contentType: '{{ contentType }}'
+      destination: result
+    - { group: variable, name: set, params: { name: site, value: '{= result.site =}' } }
+    - { group: variable, name: set, params: { name: paging, value: '{= result.paging =}' } }
+
+    - group: flow
+      name: conditionalLoop
+      label: Read the field settings
+      params:
+        firstOperand: '{{ paging.path }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: drupal
+            name: apiCall
+            params:
+              baseUrl: '{{ setup.site }}'
+              auth: 'Basic {{ drupalAuth }}'
+              method: GET
+              path: '{{ paging.path }}'
+              returnErrors: true
+            destination: page
+          # Same code as in "Look up nodes and references".
+          - group: script
+            name: runScript
+            label: Keep the page
+            params:
+              code: |
+                const results = { ...paging.results };
+                const errors = { ...paging.errors };
+                const queue = [...paging.queue];
+                const failed = !page || typeof page !== 'object' || (page.error !== undefined && !('data' in page));
+                if (failed) {
+                  errors[paging.key] = page?.error ?? `unexpected answer to ${paging.path}`;
+                } else {
+                  const data = Array.isArray(page.data) ? page.data : page.data ? [page.data] : [];
+                  results[paging.key] = [...(results[paging.key] ?? []), ...data];
+                  // links.next is a full URL; the plugin takes a path below the site.
+                  let next = page.links?.next?.href ?? '';
+                  if (next.startsWith(site)) next = next.slice(site.length);
+                  else if (next) next = next.replace(/^https?:\/\/[^/]+/, '').slice(site.replace(/^https?:\/\/[^/]+/, '').length);
+                  if (next && !paging.single && paging.pages < 500) queue.unshift({ key: paging.key, path: next });
+                }
+                const nextItem = queue.shift() ?? { key: '', path: '' };
+                return { single: false, ...nextItem, queue, results, errors, pages: paging.pages + 1 };
+              context:
+                paging: '{= paging =}'
+                page: '{= page =}'
+                site: '{{ setup.site }}'
+            destination: paging
+
+    # Each column gets its field and every cell its value, and the lookups the
+    # rows need are queued: nodes by key or by the link of an earlier run, and
+    # the terms, content, users and media that references name.
+    - group: script
+      name: runScript
+      label: Match columns to fields
+      params:
+        code: |
+          const plain = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const notes = [];
+
+          // ---- The content type's fields ----
+          const BASE = [
+            { name: 'title', label: 'Title', type: 'string', required: true, also: ['name'] },
+            { name: 'status', label: 'Published', type: 'boolean', also: ['status'] },
+            { name: 'promote', label: 'Promoted to front page', type: 'boolean', also: ['promoted'] },
+            { name: 'sticky', label: 'Sticky at top of lists', type: 'boolean', also: ['sticky'] },
+            { name: 'created', label: 'Authored on', type: 'created', also: ['created'] },
+            { name: 'langcode', label: 'Language', type: 'language', also: ['language'] },
+            { name: 'path', label: 'URL alias', type: 'path', also: ['alias', 'path'] },
+            { name: 'moderation_state', label: 'Moderation state', type: 'string', also: [] },
+            { name: 'revision_log', label: 'Revision log message', type: 'string_long', also: [] },
+            { name: 'uid', label: 'Authored by', type: 'entity_reference', target: 'user', bundles: ['user'], also: ['author'] },
+          ];
+          const results = schema.results ?? {};
+          const errors = schema.errors ?? {};
+          const sample = results.sample?.[0];
+          const storages = new Map(
+            (results.fieldStorage ?? [])
+              .filter((s) => s.attributes?.entity_type === 'node')
+              .map((s) => [s.attributes.field_name, s.attributes])
+          );
+          const configs = (results.fieldConfig ?? [])
+            .map((c) => c.attributes ?? {})
+            .filter((c) => c.entity_type === 'node' && c.bundle === bundle);
+
+          const fields = [];
+          const sampleHas = (name) => !sample || name in (sample.attributes ?? {}) || name in (sample.relationships ?? {});
+          for (const base of BASE) {
+            if (base.name === 'moderation_state' || base.name === 'langcode' || base.name === 'path') {
+              if (!sampleHas(base.name) && sample) continue;
+            }
+            fields.push({ ...base, cardinality: 1 });
+          }
+          if (configs.length) {
+            for (const c of configs) {
+              const storage = storages.get(c.field_name) ?? {};
+              const handler = String(c.settings?.handler ?? '');
+              fields.push({
+                name: c.field_name,
+                label: c.label || c.field_name,
+                type: c.field_type,
+                required: !!c.required,
+                cardinality: storage.cardinality ?? (Array.isArray(sample?.attributes?.[c.field_name]) ? -1 : 1),
+                target: storage.settings?.target_type ?? (handler.startsWith('default:') ? handler.slice(8) : undefined),
+                bundles: Object.keys(c.settings?.handler_settings?.target_bundles ?? {}),
+                autoCreate: !!c.settings?.handler_settings?.auto_create,
+                autoCreateBundle: c.settings?.handler_settings?.auto_create_bundle || '',
+                dateType: storage.settings?.datetime_type,
+                allowed: storage.settings?.allowed_values ?? [],
+              });
+            }
+          } else if (sample) {
+            // No field settings: guess each field's type from an existing node.
+            notes.push(`Couldn't read the field settings (${errors.fieldConfig ?? 'none for this content type'}), so field types were guessed from an existing ${bundle} node. An administrator account reads them exactly.`);
+            const guess = (v) => {
+              const one = Array.isArray(v) ? v[0] : v;
+              if (one && typeof one === 'object' && 'format' in one) return 'text_long';
+              if (one && typeof one === 'object' && 'uri' in one) return 'link';
+              if (typeof one === 'boolean') return 'boolean';
+              if (typeof one === 'number') return Number.isInteger(one) ? 'integer' : 'float';
+              if (typeof one === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(one)) return 'date';
+              if (typeof one === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(one)) return 'datetime';
+              return 'string';
+            };
+            for (const [name, value] of Object.entries(sample.attributes ?? {})) {
+              if (!name.startsWith('field_') && name !== 'body') continue;
+              const type = guess(value);
+              fields.push({
+                name, label: name, type: type === 'date' || type === 'datetime' ? 'datetime' : type,
+                dateType: type === 'date' ? 'date' : type === 'datetime' ? 'datetime' : undefined,
+                cardinality: Array.isArray(value) ? -1 : 1, guessed: true,
+              });
+            }
+            for (const [name, rel] of Object.entries(sample.relationships ?? {})) {
+              if (!name.startsWith('field_')) continue;
+              const items = Array.isArray(rel.data) ? rel.data : rel.data ? [rel.data] : [];
+              const [target, targetBundle] = String(items[0]?.type ?? '').split('--');
+              fields.push({
+                name, label: name, type: target === 'file' ? 'file' : 'entity_reference',
+                target: target || undefined, bundles: targetBundle ? [targetBundle] : [],
+                cardinality: Array.isArray(rel.data) ? -1 : 1, guessed: true,
+              });
+            }
+          } else {
+            notes.push(`Couldn't read the field settings (${errors.fieldConfig ?? 'none for this content type'}) and there's no ${bundle} node to learn them from, so only the title and other built-in fields can be imported.`);
+          }
+
+          // What each field type takes, and where it goes in JSON:API.
+          const KIND = {
+            string: 'string', string_long: 'string', email: 'string', telephone: 'string', uri: 'string',
+            language: 'string', list_string: 'list', list_integer: 'list', list_float: 'list',
+            integer: 'integer', decimal: 'decimal', float: 'float', boolean: 'boolean',
+            text: 'formatted', text_long: 'formatted', text_with_summary: 'formatted',
+            datetime: 'datetime', timestamp: 'timestamp', created: 'timestamp', changed: 'timestamp',
+            link: 'link', path: 'path', entity_reference: 'ref',
+          };
+          const LABEL_PATH = { node: 'title', taxonomy_term: 'name', user: 'name', media: 'name' };
+          for (const f of fields) {
+            f.kind = KIND[f.type] ?? 'unsupported';
+            if (f.kind === 'ref' && !(f.target in LABEL_PATH)) f.kind = 'ref-uuid';
+            if (f.kind === 'datetime' && f.dateType === 'date') f.kind = 'date';
+            if ((f.kind === 'ref' || f.kind === 'ref-uuid') && !f.bundles?.length) f.bundles = bundles[f.target] ?? [];
+            f.multiple = f.cardinality !== 1;
+            f.relationship = f.kind === 'ref' || f.kind === 'ref-uuid';
+          }
+          const byName = new Map(fields.map((f) => [f.name, f]));
+          const aType = (f) => `${/^[aeiou]/i.test(f.type) ? 'an' : 'a'} ${f.type} field`;
+          const NID = { name: 'nid', label: 'Node ID', kind: 'nid', type: 'nid' };
+          const findField = (text) => {
+            const t = String(text).trim();
+            if (byName.has(t)) return byName.get(t);
+            const p = plain(t);
+            if (['nid', 'nodeid', 'id'].includes(p)) return NID;
+            return fields.find((f) => plain(f.name) === p || plain(f.label) === p)
+              ?? fields.find((f) => plain(f.name.replace(/^field_/, '')) === p || (f.also ?? []).includes(p));
+          };
+
+          // ---- The sheet's columns ----
+          const header = (grid[0] ?? []).map((h) => String(h ?? '').trim());
+          if (!header.some(Boolean)) throw new Error('The first row of the tab is empty: put the column names there.');
+          const findColumn = (name) => {
+            const n = String(name ?? '').trim();
+            if (!n) return -1;
+            const exact = header.indexOf(n);
+            return exact >= 0 ? exact : header.findIndex((h) => h.toLowerCase() === n.toLowerCase());
+          };
+          const linkCol = findColumn(linkColumn);
+          const statusCol = findColumn(statusColumn);
+
+          const mapping = [];
+          const notImported = [];
+          const pairs = String(fieldMap ?? '').split(/[\n,]/).map((p) => p.trim()).filter(Boolean);
+          if (pairs.length) {
+            for (const pair of pairs) {
+              const m = pair.match(/^(.+?)\s*(?:=>|->|=|:)\s*(.+)$/);
+              if (!m) throw new Error(`"Columns to fields" has "${pair}": write it as Column = field, e.g. Price = field_price.`);
+              const col = findColumn(m[1]);
+              if (col < 0) throw new Error(`"Columns to fields" names the column "${m[1]}", which isn't in the first row. Columns: ${header.filter(Boolean).join(', ')}.`);
+              const field = findField(m[2]);
+              if (!field) {
+                throw new Error(`The ${bundle} content type has no field "${m[2]}" (for the column "${header[col]}"). Fields: ${fields.map((f) => `${f.label} (${f.name})`).join(', ')}.`);
+              }
+              if (field.kind === 'unsupported') {
+                throw new Error(`The column "${header[col]}" goes to ${field.label} (${field.name}), ${aType(field)}, which this workflow can't import. Leave it out of "Columns to fields".`);
+              }
+              mapping.push({ column: header[col], col, field });
+            }
+          } else {
+            header.forEach((name, col) => {
+              if (!name || col === linkCol || col === statusCol) return;
+              const field = findField(name);
+              if (!field) return notImported.push(name);
+              if (field.kind === 'unsupported') {
+                notImported.push(`${name} (${field.label} is ${aType(field)}, which isn't imported)`);
+                return;
+              }
+              mapping.push({ column: name, col, field });
+            });
+            if (!mapping.length) {
+              throw new Error(`No column matches a field of ${bundle} by name or label. Say which column goes where in "Columns to fields". Fields: ${fields.map((f) => `${f.label} (${f.name})`).join(', ')}.`);
+            }
+          }
+          const seenFields = new Set();
+          for (const m of mapping) {
+            if (seenFields.has(m.field.name)) throw new Error(`Two columns go to ${m.field.label} (${m.field.name}): keep one.`);
+            seenFields.add(m.field.name);
+          }
+
+          let key = null;
+          if (String(keyColumn ?? '').trim()) {
+            const col = findColumn(keyColumn);
+            if (col < 0) throw new Error(`"Key column" is "${keyColumn}", which isn't in the first row. Columns: ${header.filter(Boolean).join(', ')}.`);
+            let m = mapping.find((x) => x.col === col);
+            if (!m && findField(header[col])?.kind === 'nid') m = { column: header[col], col, field: NID };
+            if (!m) throw new Error(`"Key column" is "${header[col]}", which doesn't go to any field. Add it to "Columns to fields", e.g. ${header[col]} = field_${plain(header[col])}.`);
+            const PATHS = { string: '', list: '', integer: '', decimal: '', float: '', formatted: '.value', link: '.uri', nid: '' };
+            if (!(m.field.kind in PATHS)) {
+              throw new Error(`"Key column" goes to ${m.field.label}, ${aType(m.field)}: pick a column with a code, a title or a node ID.`);
+            }
+            const path = m.field.kind === 'nid' ? 'drupal_internal__nid' : m.field.name + PATHS[m.field.kind];
+            key = { column: m.column, col, field: m.field.name, label: m.field.label, kind: m.field.kind, path };
+          }
+          // A Node ID column is only a key, never a field to save.
+          const toSave = mapping.filter((m) => m.field.kind !== 'nid');
+
+          // ---- Each cell's value ----
+          const pad = (n) => String(n).padStart(2, '0');
+          const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          const rfc3339 = (d) => d.toISOString().replace(/\.\d{3}Z$/, '+00:00');
+          // A sheet's date is days since 1899-12-30, in the sheet's own clock.
+          const fromSerial = (n) => {
+            const u = new Date(Date.UTC(1899, 11, 30) + Math.round(n * 86400000));
+            return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds());
+          };
+          const toDate = (text, raw) => {
+            if (typeof raw === 'number') return fromSerial(raw);
+            const t = String(text).trim();
+            let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+            if (m) return new Date(+m[1], m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0));
+            if (/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/.test(t)) return new Date(t);
+            return null;
+          };
+          const number = (text, raw) => {
+            if (typeof raw === 'number') return raw;
+            const t = String(text).trim().replace(/[\s,]/g, '');
+            return t !== '' && Number.isFinite(Number(t)) ? Number(t) : null;
+          };
+          const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const toHtml = (t) => /<[a-z][^>]*>/i.test(t)
+            ? t
+            : t.split(/\n\s*\n/).map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, '<br>')}</p>`).join('\n');
+          const formatFor = (f) => textFormat || f.format || 'basic_html';
+          if (sample) for (const f of fields) {
+            const v = sample.attributes?.[f.name];
+            const one = Array.isArray(v) ? v[0] : v;
+            if (one && typeof one === 'object' && one.format) f.format = one.format;
+          }
+          const TRUE = ['yes', 'y', 'true', '1', 'x', 'on', 'published', 'si', 'sí', '✓', '✔', '☑'];
+          const FALSE = ['no', 'n', 'false', '0', 'off', 'unpublished', '✗', '☐'];
+
+          // One value for a field from one piece of a cell; { error } when it can't be read.
+          const parseOne = (f, text, raw) => {
+            const t = String(text).trim();
+            switch (f.kind) {
+              case 'string': return { value: t };
+              case 'list': {
+                const hit = (f.allowed ?? []).find((a) => String(a.value).toLowerCase() === t.toLowerCase() || String(a.label).toLowerCase() === t.toLowerCase());
+                if (f.allowed?.length && !hit) return { error: `"${t}" isn't one of ${f.allowed.map((a) => a.label).join(', ')}` };
+                const v = hit ? hit.value : t;
+                return { value: f.type === 'list_string' ? String(v) : Number(v) };
+              }
+              case 'integer': case 'float': case 'decimal': {
+                const n = number(t, raw);
+                if (n === null) return { error: `"${t}" isn't a number` };
+                if (f.kind === 'integer' && !Number.isInteger(n)) return { error: `"${t}" isn't a whole number` };
+                return { value: f.kind === 'decimal' ? String(n) : n };
+              }
+              case 'boolean': {
+                if (typeof raw === 'boolean') return { value: raw };
+                if (TRUE.includes(t.toLowerCase())) return { value: true };
+                if (FALSE.includes(t.toLowerCase())) return { value: false };
+                return { error: `"${t}" isn't yes or no` };
+              }
+              case 'formatted': return { value: { value: toHtml(t), format: formatFor(f) } };
+              case 'date': case 'datetime': case 'timestamp': {
+                const d = toDate(t, raw);
+                if (!d || isNaN(d)) return { error: `"${t}" isn't a date (write it as 2026-12-31${f.kind === 'date' ? '' : ' or 2026-12-31 14:30'})` };
+                return { value: f.kind === 'date' ? ymd(d) : rfc3339(d) };
+              }
+              case 'link': {
+                let title = '';
+                let uri = t;
+                const md = t.match(/^\[(.*)\]\((.+)\)$/);
+                const bar = t.match(/^(.*?)\s*\|\s*(\S+)$/);
+                if (md) [, title, uri] = md;
+                else if (bar) [, title, uri] = bar;
+                if (uri.startsWith('/')) uri = `internal:${uri}`;
+                else if (!/^(https?:\/\/|mailto:|tel:|internal:|entity:|route:)/i.test(uri)) {
+                  return { error: `"${t}" isn't a link (start it with https:// or /)` };
+                }
+                return { value: title ? { uri, title } : { uri } };
+              }
+              case 'path': return { value: { alias: t.startsWith('/') ? t : `/${t}` } };
+              case 'ref': case 'ref-uuid': return { value: t };
+            }
+            return { error: 'this field type isn\'t imported' };
+          };
+          // A cell's pieces: one value, or several for a multi-value field.
+          const pieces = (f, text) => {
+            if (!f.multiple) return [text];
+            const splitter = ['ref', 'ref-uuid', 'list', 'integer', 'float', 'decimal'].includes(f.kind) ? /[\n;,]/ : /\n/;
+            return String(text).split(splitter).map((s) => s.trim()).filter(Boolean);
+          };
+
+          // ---- Every row ----
+          const rows = [];
+          const keyValues = new Set();
+          const linkNids = new Set();
+          const lookups = {};
+          const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          for (let i = 1; i < grid.length; i++) {
+            const cells = grid[i] ?? [];
+            const rawCells = rawGrid[i] ?? [];
+            const textOf = (col) => String(cells[col] ?? '').trim();
+            const row = { row: i + 1, values: {}, errors: [], empty: [], refs: {} };
+            const used = toSave.some((m) => textOf(m.col) !== '') || (key && textOf(key.col) !== '');
+            if (linkCol >= 0) {
+              const nid = textOf(linkCol).match(/\/node\/(\d+)\b/)?.[1];
+              if (nid) row.linkNid = nid;
+            }
+            if (!used) {
+              if (row.linkNid) row.errors.push('every imported cell is empty');
+              else continue;
+            }
+            for (const m of toSave) {
+              const f = m.field;
+              const text = textOf(m.col);
+              if (text === '') {
+                row.empty.push(f.name);
+                continue;
+              }
+              const parsed = [];
+              const raw = f.multiple ? undefined : rawCells[m.col];
+              for (const piece of pieces(f, text)) {
+                const r = parseOne(f, piece, raw);
+                if (r.error) row.errors.push(`${m.column}: ${r.error}`);
+                else parsed.push(r.value);
+              }
+              if (f.relationship) {
+                row.refs[f.name] = parsed;
+                if (f.kind === 'ref') {
+                  for (const token of parsed) {
+                    if (UUID.test(token)) continue;
+                    for (const b of f.bundles) {
+                      const id = `${f.target}--${b}`;
+                      const l = (lookups[id] ??= { target: f.target, bundle: b, labels: new Set(), ids: new Set() });
+                      (/^\d+$/.test(token) ? l.ids : l.labels).add(token);
+                    }
+                  }
+                } else if (parsed.some((t) => !UUID.test(t))) {
+                  row.errors.push(`${m.column}: ${f.label} links to ${f.target} items, which can only be given by UUID`);
+                }
+              } else {
+                row.values[f.name] = f.multiple ? parsed : parsed[0];
+              }
+            }
+            if (key) {
+              const k = textOf(key.col);
+              if (k) {
+                row.key = key.kind === 'nid' || ['integer', 'float', 'decimal'].includes(key.kind) ? String(number(k, rawCells[key.col]) ?? k) : k;
+                if (key.kind === 'nid' && !/^\d+$/.test(row.key)) row.errors.push(`${key.column}: "${k}" isn't a node ID`);
+                // A row with a link from an earlier run is found by that link.
+                else if (!row.linkNid) keyValues.add(row.key);
+              }
+            }
+            if (row.linkNid) linkNids.add(row.linkNid);
+            rows.push(row);
+          }
+
+          // ---- The lookups, a filter of up to 20 values per request ----
+          const queue = [];
+          const filtered = (base, path, values, keyName) => {
+            const list = [...values];
+            for (let n = 0; n < list.length; n += 20) {
+              const chunk = list.slice(n, n + 20);
+              const q = [`filter[k][condition][path]=${path}`, 'filter[k][condition][operator]=IN',
+                ...chunk.map((v, j) => `filter[k][condition][value][${j}]=${encodeURIComponent(v)}`), 'page[limit]=50'];
+              queue.push({ key: keyName, path: `${base}?${q.join('&')}` });
+            }
+          };
+          if (key && keyValues.size) filtered(`/jsonapi/node/${bundle}`, key.path, keyValues, 'byKey');
+          if (linkNids.size) filtered(`/jsonapi/node/${bundle}`, 'drupal_internal__nid', linkNids, 'byNid');
+          const ID_PATH = { node: 'drupal_internal__nid', taxonomy_term: 'drupal_internal__tid', user: 'drupal_internal__uid', media: 'drupal_internal__mid' };
+          for (const [id, l] of Object.entries(lookups)) {
+            const base = `/jsonapi/${l.target}/${l.bundle}`;
+            if (l.labels.size) filtered(base, LABEL_PATH[l.target], l.labels, `ref:${id}`);
+            if (l.ids.size) filtered(base, ID_PATH[l.target], l.ids, `ref:${id}`);
+          }
+
+          const slim = (f) => {
+            const { also, guessed, ...rest } = f;
+            return rest;
+          };
+          const [first, ...rest] = queue;
+          return {
+            bundle,
+            header,
+            linkCol,
+            statusCol,
+            key,
+            notes,
+            notImported,
+            mapping: toSave.map((m) => ({ column: m.column, field: m.field.name, label: m.field.label, type: m.field.type })),
+            fields: Object.fromEntries(toSave.map((m) => [m.field.name, slim(m.field)])),
+            required: fields.filter((f) => f.required && f.name !== 'title').map((f) => ({ name: f.name, label: f.label })),
+            rows,
+            paging: { ...(first ?? { key: '', path: '' }), queue: rest, results: {}, errors: {}, pages: 0 },
+          };
+        context:
+          schema: '{= paging =}'
+          bundle: '{{ site.bundle }}'
+          bundles: '{= site.bundles =}'
+          grid: '{= grid =}'
+          rawGrid: '{= rawGrid =}'
+          fieldMap: '{{ fieldMap }}'
+          keyColumn: '{{ keyColumn }}'
+          linkColumn: '{{ linkColumn }}'
+          statusColumn: '{{ statusColumn }}'
+          textFormat: '{{ textFormat }}'
+      destination: matched
+    - { group: variable, name: set, params: { name: paging, value: '{= matched.paging =}' } }
+    - { group: variable, name: set, params: { name: mapping, value: '{= matched.mapping =}' } }
+
+    - group: flow
+      name: conditionalLoop
+      label: Look up nodes and references
+      params:
+        firstOperand: '{{ paging.path }}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: drupal
+            name: apiCall
+            params:
+              baseUrl: '{{ setup.site }}'
+              auth: 'Basic {{ drupalAuth }}'
+              method: GET
+              path: '{{ paging.path }}'
+              returnErrors: true
+            destination: page
+          # Same code as in "Read the field settings".
+          - group: script
+            name: runScript
+            label: Keep the page
+            params:
+              code: |
+                const results = { ...paging.results };
+                const errors = { ...paging.errors };
+                const queue = [...paging.queue];
+                const failed = !page || typeof page !== 'object' || (page.error !== undefined && !('data' in page));
+                if (failed) {
+                  errors[paging.key] = page?.error ?? `unexpected answer to ${paging.path}`;
+                } else {
+                  const data = Array.isArray(page.data) ? page.data : page.data ? [page.data] : [];
+                  results[paging.key] = [...(results[paging.key] ?? []), ...data];
+                  // links.next is a full URL; the plugin takes a path below the site.
+                  let next = page.links?.next?.href ?? '';
+                  if (next.startsWith(site)) next = next.slice(site.length);
+                  else if (next) next = next.replace(/^https?:\/\/[^/]+/, '').slice(site.replace(/^https?:\/\/[^/]+/, '').length);
+                  if (next && !paging.single && paging.pages < 500) queue.unshift({ key: paging.key, path: next });
+                }
+                const nextItem = queue.shift() ?? { key: '', path: '' };
+                return { single: false, ...nextItem, queue, results, errors, pages: paging.pages + 1 };
+              context:
+                paging: '{= paging =}'
+                page: '{= page =}'
+                site: '{{ setup.site }}'
+            destination: paging
+
+    # Decides what happens to each row: create, update (only the fields that
+    # changed), unchanged, skip or error, with the references resolved.
+    - group: script
+      name: runScript
+      label: Plan each row
+      params:
+        code: |
+          const results = lookups.results ?? {};
+          const lookupErrors = lookups.errors ?? {};
+          const { fields, key, bundle } = matched;
+          const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const LABEL = { node: 'title', taxonomy_term: 'name', user: 'name', media: 'name' };
+          const ID = { node: 'drupal_internal__nid', taxonomy_term: 'drupal_internal__tid', user: 'drupal_internal__uid', media: 'drupal_internal__mid' };
+          const low = (s) => String(s ?? '').trim().toLowerCase();
+
+          // The node each key or link points to.
+          const keyOf = (node) => {
+            if (key.kind === 'nid') return String(node.attributes.drupal_internal__nid);
+            const v = node.attributes[key.field];
+            const one = Array.isArray(v) ? v[0] : v;
+            const text = one && typeof one === 'object' ? (one.value ?? one.uri) : one;
+            return ['integer', 'float', 'decimal'].includes(key.kind) ? String(Number(text)) : low(text);
+          };
+          const byKey = new Map();
+          if (key) {
+            for (const node of results.byKey ?? []) {
+              const k = keyOf(node);
+              if (!byKey.has(k)) byKey.set(k, []);
+              if (!byKey.get(k).some((n) => n.id === node.id)) byKey.get(k).push(node);
+            }
+          }
+          const byNid = new Map((results.byNid ?? []).map((n) => [String(n.attributes.drupal_internal__nid), n]));
+          const keyLookup = (k) => byKey.get(['integer', 'float', 'decimal', 'nid'].includes(key.kind) ? k : low(k)) ?? [];
+
+          // A reference by UUID, ID or name; { create } for a term the field may add.
+          const resolveRef = (f, token) => {
+            if (UUID.test(token)) return { ref: { type: `${f.target}--${f.bundles[0] ?? f.target}`, id: token } };
+            for (const b of f.bundles) {
+              const id = `${f.target}--${b}`;
+              const hit = (results[`ref:${id}`] ?? []).find((e) =>
+                /^\d+$/.test(token) ? String(e.attributes[ID[f.target]]) === token : low(e.attributes[LABEL[f.target]]) === low(token));
+              if (hit) return { ref: { type: id, id: hit.id } };
+            }
+            const failed = f.bundles.map((b) => lookupErrors[`ref:${f.target}--${b}`]).find(Boolean);
+            if (failed) return { error: `couldn't look up "${token}" (${failed})` };
+            const vocab = f.autoCreateBundle || (f.bundles.length === 1 ? f.bundles[0] : '');
+            if (f.target === 'taxonomy_term' && f.autoCreate && vocab && !/^\d+$/.test(token)) {
+              return { create: { vocab, name: token.trim() } };
+            }
+            const what = { taxonomy_term: 'term', node: 'content', user: 'user', media: 'media item' }[f.target];
+            return { error: `no ${what} ${/^\d+$/.test(token) ? 'with ID' : 'named'} "${token}"${f.bundles.length ? ` in ${f.bundles.join(', ')}` : ''}` };
+          };
+
+          // Compares a field's value on the node with the one from the sheet.
+          const norm = (f, v) => {
+            if (v === undefined || v === null || v === '') return null;
+            if (Array.isArray(v)) {
+              const list = v.map((x) => norm(f, x)).filter((x) => x !== null);
+              return list.length ? list : null;
+            }
+            switch (f.kind) {
+              case 'formatted': return JSON.stringify([String(v.value ?? '').trim(), v.format ?? null]);
+              case 'link': return JSON.stringify([v.uri, v.title || '']);
+              case 'path': return v.alias ?? null;
+              case 'date': return String(v).slice(0, 10);
+              case 'datetime': case 'timestamp': return Date.parse(v);
+              case 'integer': case 'float': case 'decimal': return Number(v);
+              case 'list': return String(v);
+              case 'boolean': return !!v;
+              default: return String(v).trim();
+            }
+          };
+          const same = (f, a, b) => {
+            let x = norm(f, a);
+            let y = norm(f, b);
+            if (f.multiple) {
+              x = x === null ? null : [x].flat();
+              y = y === null ? null : [y].flat();
+            }
+            return JSON.stringify(x) === JSON.stringify(y);
+          };
+          const sameRefs = (current, wanted) => {
+            const ids = (d) => (Array.isArray(d) ? d : d ? [d] : []).map((r) => r.id);
+            return JSON.stringify(ids(current)) === JSON.stringify(ids(wanted));
+          };
+
+          const plan = [];
+          const ops = [];
+          const newTerms = new Map();
+          const seenKeys = new Map();
+          const seenNids = new Map();
+          for (const row of matched.rows) {
+            const entry = { row: row.row, key: row.key ?? '', title: row.values.title ?? '', action: 'error', nid: null, link: '', changes: [], message: '' };
+            plan.push(entry);
+            const errors = [...row.errors];
+
+            // The node it updates: the link of an earlier run first, then the key.
+            let node = null;
+            if (row.linkNid) {
+              node = byNid.get(row.linkNid) ?? null;
+              if (!node) {
+                errors.push(lookupErrors.byNid
+                  ? `couldn't look up node ${row.linkNid} (${lookupErrors.byNid})`
+                  : `node ${row.linkNid} from the link column isn't a ${bundle} node any more (deleted?). Clear the link to create it again`);
+              }
+              if (seenNids.has(row.linkNid)) errors.push(`same node link as row ${seenNids.get(row.linkNid)}`);
+              seenNids.set(row.linkNid, row.row);
+            }
+            if (!row.linkNid && key && row.key) {
+              const k = ['integer', 'float', 'decimal', 'nid'].includes(key.kind) ? row.key : low(row.key);
+              if (seenKeys.has(k)) errors.push(`same ${key.column} as row ${seenKeys.get(k)}`);
+              seenKeys.set(k, row.row);
+              const found = keyLookup(row.key);
+              if (lookupErrors.byKey) errors.push(`couldn't look up ${key.column} "${row.key}" (${lookupErrors.byKey})`);
+              else if (found.length > 1) errors.push(`${found.length} ${bundle} nodes have ${key.label} "${row.key}" (nodes ${found.map((n) => n.attributes.drupal_internal__nid).join(', ')}): fix that in Drupal, or put the node link in the link column`);
+              else node = found[0] ?? null;
+              if (!node && key.kind === 'nid' && !errors.length) errors.push(`there's no ${bundle} node ${row.key}`);
+            }
+            if (node) {
+              entry.nid = node.attributes.drupal_internal__nid;
+              entry.link = `${site}/node/${entry.nid}`;
+              if (!entry.title) entry.title = node.attributes.title ?? '';
+            }
+
+            // References.
+            const relationships = {};
+            const termsHere = [];
+            for (const [name, tokens] of Object.entries(row.refs)) {
+              const f = fields[name];
+              const refs = [];
+              for (const token of tokens) {
+                const r = resolveRef(f, token);
+                if (r.error) errors.push(`${f.label}: ${r.error}`);
+                else if (r.create) {
+                  const id = `${r.create.vocab}:${low(r.create.name)}`;
+                  if (!newTerms.has(id)) newTerms.set(id, { id, ...r.create });
+                  termsHere.push(r.create.name);
+                  refs.push({ type: `taxonomy_term--${r.create.vocab}`, id: `new:${id}` });
+                } else refs.push(r.ref);
+              }
+              relationships[name] = { data: f.multiple ? refs : (refs[0] ?? null) };
+            }
+
+            if (errors.length) {
+              entry.message = errors.join('; ');
+              continue;
+            }
+
+            if (node) {
+              if (!updateExisting) {
+                entry.action = 'skip';
+                entry.message = `already in Drupal (node ${entry.nid}), and "Update existing nodes" is off`;
+                continue;
+              }
+              const attributes = {};
+              const rels = {};
+              for (const [name, value] of Object.entries(row.values)) {
+                if (!same(fields[name], node.attributes[name], value)) attributes[name] = value;
+              }
+              for (const [name, rel] of Object.entries(relationships)) {
+                if (!sameRefs(node.relationships?.[name]?.data, rel.data)) rels[name] = rel;
+              }
+              if (clearEmpty) {
+                for (const name of row.empty) {
+                  const f = fields[name];
+                  if (name === 'title') continue;
+                  if (f.relationship) {
+                    if (!sameRefs(node.relationships?.[name]?.data, null)) rels[name] = { data: f.multiple ? [] : null };
+                  } else if (norm(f, node.attributes[name]) !== null) attributes[name] = f.multiple ? [] : null;
+                }
+              }
+              entry.changes = [...Object.keys(attributes), ...Object.keys(rels)].map((n) => fields[n]?.label ?? n);
+              if (!entry.changes.length) {
+                entry.action = 'unchanged';
+                continue;
+              }
+              entry.action = 'update';
+              entry.message = `${entry.changes.join(', ')}${termsHere.length ? `; new terms: ${termsHere.join(', ')}` : ''}`;
+              ops.push({ row: row.row, action: 'update', uuid: node.id, nid: entry.nid, attributes, relationships: rels });
+              continue;
+            }
+
+            if (!createNew) {
+              entry.action = 'skip';
+              entry.message = row.key ? `no ${bundle} node with ${key.label} "${row.key}", and "Create new nodes" is off` : '"Create new nodes" is off';
+              continue;
+            }
+            if (!row.values.title) {
+              entry.message = fields.title ? 'the title is empty' : 'a new node needs a title: say which column goes to title in "Columns to fields"';
+              continue;
+            }
+            const missing = matched.required.filter((r) => {
+              const v = row.values[r.name] ?? relationships[r.name]?.data;
+              return v === undefined || v === null || (Array.isArray(v) && !v.length);
+            });
+            if (missing.length) {
+              entry.message = `a new node needs ${missing.map((r) => r.label).join(', ')}`;
+              continue;
+            }
+            entry.action = 'create';
+            entry.changes = [...Object.keys(row.values), ...Object.keys(relationships)].map((n) => fields[n]?.label ?? n);
+            entry.message = termsHere.length ? `new terms: ${termsHere.join(', ')}` : '';
+            ops.push({ row: row.row, action: 'create', attributes: row.values, relationships });
+          }
+
+          return {
+            plan,
+            ops,
+            newTerms: [...newTerms.values()].map((t) => ({
+              ...t,
+              path: `/jsonapi/taxonomy_term/${t.vocab}`,
+              body: { data: { type: `taxonomy_term--${t.vocab}`, attributes: { name: t.name } } },
+            })),
+          };
+        context:
+          matched: '{= matched =}'
+          lookups: '{= paging =}'
+          site: '{{ setup.site }}'
+          createNew: '{= createNew =}'
+          updateExisting: '{= updateExisting =}'
+          clearEmpty: '{= clearEmpty =}'
+      destination: plan
+
+    - group: flow
+      name: ifConditional
+      label: Import
+      params:
+        firstOperand: '{= dryRun =}'
+        compareAs: boolean
+        operator: isFalse
+        actions:
+          # Terms a reference field may add, created once each before the nodes.
+          - group: flow
+            name: forEachLoop
+            label: Create the new terms
+            params:
+              iterable: '{= plan.newTerms =}'
+              currentItem: term
+              actions:
+                - { group: variable, name: set, params: { name: saved, value: {} } }
+                - group: drupal
+                  name: apiCall
+                  params:
+                    baseUrl: '{{ setup.site }}'
+                    auth: 'Basic {{ drupalAuth }}'
+                    method: POST
+                    path: '{{ term.path }}'
+                    headers:
+                      Content-Type: application/vnd.api+json
+                    body: '{= term.body =}'
+                    returnErrors: true
+                  destination: saved
+                - group: script
+                  name: runScript
+                  label: Note the term
+                  params:
+                    code: |
+                      return { ...created, [term.id]: saved?.data?.id ? { id: saved.data.id } : { error: saved?.error ?? 'no answer' } };
+                    context:
+                      created: '{= createdTerms =}'
+                      term: '{= term =}'
+                      saved: '{= saved =}'
+                  destination: createdTerms
+
+          - group: script
+            name: runScript
+            label: Fill in the new terms
+            params:
+              code: |
+                const failed = [];
+                const ops = plan.ops.filter((op) => {
+                  for (const rel of Object.values(op.relationships ?? {})) {
+                    const list = Array.isArray(rel.data) ? rel.data : rel.data ? [rel.data] : [];
+                    for (const ref of list) {
+                      if (!String(ref.id).startsWith('new:')) continue;
+                      const made = created[ref.id.slice(4)];
+                      if (made?.id) ref.id = made.id;
+                      else {
+                        failed.push({ row: op.row, message: `couldn't create the term "${ref.id.split(':').slice(2).join(':')}": ${made?.error ?? 'not created'}` });
+                        return false;
+                      }
+                    }
+                  }
+                  return true;
+                });
+                return { ops, failed };
+              context:
+                plan: '{= plan =}'
+                created: '{= createdTerms =}'
+            destination: final
+
+          - group: flow
+            name: forEachLoop
+            label: Save each node
+            params:
+              iterable: '{= final.ops =}'
+              currentItem: op
+              actions:
+                - { group: variable, name: set, params: { name: saved, value: {} } }
+                - group: flow
+                  name: ifConditional
+                  label: New
+                  params:
+                    firstOperand: '{{ op.action }}'
+                    compareAs: string
+                    operator: eq
+                    secondOperand: create
+                    actions:
+                      - group: drupal
+                        name: createContent
+                        params:
+                          baseUrl: '{{ setup.site }}'
+                          auth: 'Basic {{ drupalAuth }}'
+                          contentType: '{{ site.bundle }}'
+                          attributes: '{= op.attributes =}'
+                          relationships: '{= op.relationships =}'
+                          returnErrors: true
+                        destination: saved
+                - group: flow
+                  name: elseConditional
+                  label: Existing
+                  params:
+                    actions:
+                      - group: drupal
+                        name: updateContent
+                        params:
+                          baseUrl: '{{ setup.site }}'
+                          auth: 'Basic {{ drupalAuth }}'
+                          node: '{{ op.uuid }}'
+                          contentType: '{{ site.bundle }}'
+                          attributes: '{= op.attributes =}'
+                          relationships: '{= op.relationships =}'
+                          returnErrors: true
+                        destination: saved
+                - group: script
+                  name: runScript
+                  label: Note the result
+                  params:
+                    code: |
+                      const nid = saved?.attributes?.drupal_internal__nid ?? null;
+                      return [...done, nid ? { row: op.row, nid } : { row: op.row, error: saved?.error ?? 'Drupal gave no answer', status: saved?.status ?? 0 }];
+                    context:
+                      done: '{= done =}'
+                      op: '{= op =}'
+                      saved: '{= saved =}'
+                  destination: done
+
+    # The results per row, the summary, and the two columns to write back.
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const pad = (n) => String(n).padStart(2, '0');
+          const d = new Date();
+          const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+          const saved = new Map(done.map((x) => [x.row, x]));
+          const termFailed = new Map((final?.failed ?? []).map((x) => [x.row, x.message]));
+          const hint = (status) => status === 405
+            ? ' (JSON:API only allows reading on this site: allow create, read, update and delete at admin/config/services/jsonapi)'
+            : status === 403 ? ' (the account may not edit this content type)' : '';
+
+          const rows = plan.plan.map((entry) => {
+            const e = { ...entry };
+            if (dryRun || !['create', 'update'].includes(e.action)) return e;
+            const s = saved.get(e.row);
+            if (termFailed.has(e.row)) return { ...e, action: 'error', message: termFailed.get(e.row) };
+            if (!s) return { ...e, action: 'error', message: 'not saved (the run stopped before this row?)' };
+            if (s.error) return { ...e, action: 'error', message: `${s.error}${hint(s.status)}` };
+            return { ...e, nid: s.nid, link: `${site}/node/${s.nid}` };
+          });
+
+          const count = (a) => rows.filter((r) => r.action === a).length;
+          const counts = {
+            rows: Math.max(grid.length - 1, 0),
+            created: count('create'),
+            updated: count('update'),
+            unchanged: count('unchanged'),
+            skipped: count('skip'),
+            errors: count('error'),
+          };
+          counts.blank = counts.rows - rows.length;
+
+          // ---- Write-back: the link and status columns, from row 1 down ----
+          const letters = (i) => {
+            let s = '';
+            for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+            return s;
+          };
+          const quoted = `'${String(tabTitle).replace(/'/g, "''")}'`;
+          let next = matched.header.length;
+          const column = (name, at) => {
+            if (!String(name ?? '').trim()) return null;
+            const col = at >= 0 ? at : next++;
+            const values = [[at >= 0 ? null : String(name).trim()]];
+            const last = Math.max(grid.length, 2);
+            for (let r = 2; r <= last; r++) values.push([null]);
+            return { col, range: `${quoted}!${letters(col)}1:${letters(col)}${last}`, values };
+          };
+          const linkOut = column(linkColumn, matched.linkCol);
+          const statusOut = column(statusColumn, matched.statusCol);
+          const WORD = { create: 'Created', update: 'Updated', unchanged: 'Unchanged', skip: 'Skipped', error: 'Error' };
+          for (const r of rows) {
+            if (linkOut && r.link) linkOut.values[r.row - 1] = [r.link];
+            if (statusOut) {
+              const detail = r.action === 'update' ? ` (${r.changes.join(', ')})` : r.message && r.action !== 'create' ? `: ${r.message}` : '';
+              statusOut.values[r.row - 1] = [`${WORD[r.action]}${detail} · ${stamp}`];
+            }
+          }
+
+          // ---- Summary ----
+          const lines = [];
+          const verb = dryRun ? ['would create', 'would update'] : ['created', 'updated'];
+          lines.push(`${dryRun ? '**Dry run**, nothing was changed. ' : ''}${counts.rows} row${counts.rows === 1 ? '' : 's'} read from "${title}" (${tabTitle}) for ${matched.bundle} on ${site}: ` +
+            `${verb[0]} ${counts.created}, ${verb[1]} ${counts.updated}, ${counts.unchanged} unchanged, ${counts.skipped} skipped, ${counts.errors} with errors` +
+            `${counts.blank ? `, ${counts.blank} blank` : ''}.`);
+          if (dryRun && plan.newTerms.length) lines.push(`New terms it would create: ${plan.newTerms.map((t) => `${t.name} (${t.vocab})`).join(', ')}.`);
+          const bad = rows.filter((r) => r.action === 'error');
+          if (bad.length) {
+            lines.push('', '**Errors**');
+            for (const r of bad.slice(0, 20)) lines.push(`- Row ${r.row}${r.key ? ` (${r.key})` : r.title ? ` (${r.title})` : ''}: ${r.message}`);
+            if (bad.length > 20) lines.push(`- …and ${bad.length - 20} more (see Rows)`);
+          }
+          const changed = rows.filter((r) => r.action === 'create' || r.action === 'update');
+          if (changed.length) {
+            lines.push('', dryRun ? '**Would change**' : '**Changed**');
+            for (const r of changed.slice(0, 20)) {
+              const what = r.action === 'create' ? 'new' : `updated ${r.changes.join(', ')}`;
+              lines.push(`- Row ${r.row}: ${r.title || r.key || '(no title)'}, ${what}${r.link ? ` ${r.link}` : ''}`);
+            }
+            if (changed.length > 20) lines.push(`- …and ${changed.length - 20} more (see Rows)`);
+          }
+          lines.push('', `**Columns imported:** ${matched.mapping.map((m) => `${m.column} → ${m.label}`).join(', ')}` +
+            `${matched.key ? `. Rows are matched by ${matched.key.column}` : ''}.`);
+          if (matched.notImported.length) lines.push(`**Left out:** ${matched.notImported.join(', ')}.`);
+          for (const note of matched.notes) lines.push('', note);
+          if (!dryRun && (linkOut || statusOut)) {
+            lines.push('', `Wrote ${[linkOut && `"${linkColumn}"`, statusOut && `"${statusColumn}"`].filter(Boolean).join(' and ')} back into the sheet.`);
+          }
+
+          return {
+            summary: lines.join('\n'),
+            counts,
+            rows,
+            writeLinks: !dryRun && !!linkOut,
+            writeStatus: !dryRun && !!statusOut,
+            linkRange: linkOut?.range ?? '',
+            linkValues: linkOut?.values ?? [],
+            statusRange: statusOut?.range ?? '',
+            statusValues: statusOut?.values ?? [],
+          };
+        context:
+          plan: '{= plan =}'
+          final: '{= final =}'
+          done: '{= done =}'
+          matched: '{= matched =}'
+          grid: '{= grid =}'
+          site: '{{ setup.site }}'
+          dryRun: '{= dryRun =}'
+          title: '{{ info.title }}'
+          tabTitle: '{% if tab != blank %}{{ tab }}{% else %}{{ info.sheets.first.title }}{% endif %}'
+          linkColumn: '{{ linkColumn }}'
+          statusColumn: '{{ statusColumn }}'
+      destination: result
+
+    # Cells left as null keep what they had; the API skips them.
+    - group: flow
+      name: ifConditional
+      label: Write the links back
+      params:
+        firstOperand: '{= result.writeLinks =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: googlesheets
+            name: updateRange
+            params:
+              accessToken: '{{ googleToken.access_token }}'
+              spreadsheetId: '{{ info.id }}'
+              range: '{{ result.linkRange }}'
+              values: '{= result.linkValues =}'
+              valueInput: USER_ENTERED
+    - group: flow
+      name: ifConditional
+      label: Write the statuses back
+      params:
+        firstOperand: '{= result.writeStatus =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: googlesheets
+            name: updateRange
+            params:
+              accessToken: '{{ googleToken.access_token }}'
+              spreadsheetId: '{{ info.id }}'
+              range: '{{ result.statusRange }}'
+              values: '{= result.statusValues =}'
+              valueInput: RAW
+
+    - { group: variable, name: set, params: { name: counts, value: '{= result.counts =}' } }
+    - { group: variable, name: set, params: { name: rows, value: '{= result.rows =}' } }
+    - { group: variable, name: set, params: { name: summary, value: '{{ result.summary }}' } }

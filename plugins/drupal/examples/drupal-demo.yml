@@ -18,7 +18,7 @@ tags: [test, drupal]
 
 pipeline:
   variables:
-    - { type: string, name: drupalAuth, value: '' }
+    - { type: string, name: drupalAuth, value: '', secret: true }
     - { type: object, name: newNode, value: {} }
     - { type: object, name: byNid, value: {} }
     - { type: object, name: byUuid, value: {} }

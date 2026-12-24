@@ -313,3 +313,52 @@ test('apiCall sends the method, headers and an object body as JSON', async () =>
   assert.deepEqual(result, { ok: true });
   await assert.rejects(actions.apiCall({ ...site, path: '/x', body: 'x' }), /cannot carry a body/);
 });
+
+test('returnErrors returns what Drupal refused instead of failing', async () => {
+  fetchMock = mockFetch(() => ({
+    status: 422,
+    json: { errors: [{ title: 'Unprocessable Content', detail: 'title: This value should not be null.' }] },
+  }));
+
+  const result = await actions.createContent({
+    ...site,
+    contentType: 'article',
+    attributes: { body: { value: 'x' } },
+    returnErrors: 'true',
+  });
+
+  assert.equal(result.status, 422);
+  assert.match(result.error, /^Drupal API error: 422 [A-Za-z ]+ - title: This value should not be null\. \(POST /);
+});
+
+test('returnErrors covers a missing node and a site that does not answer', async () => {
+  fetchMock = mockFetch(() => ({ json: { data: [] } }));
+  const missing = await actions.updateContent({
+    ...site,
+    node: '42',
+    contentType: 'article',
+    attributes: { title: 'x' },
+    returnErrors: true,
+  });
+  assert.equal(missing.status, 404);
+  assert.match(missing.error, /no node with node ID 42 in content type "article"/);
+
+  fetchMock.restore();
+  fetchMock = mockFetch(() => {
+    throw new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND example.com') });
+  });
+  const down = await actions.apiCall({ ...site, path: '/jsonapi', returnErrors: true });
+  assert.deepEqual(down, {
+    status: 0,
+    error: 'Drupal API error: no answer from the site - getaddrinfo ENOTFOUND example.com (GET https://example.com/jsonapi)',
+  });
+  await assert.rejects(actions.apiCall({ ...site, path: '/jsonapi' }), /no answer from the site/);
+});
+
+test('returnErrors still fails on wrong params', async () => {
+  await assert.rejects(
+    actions.updateContent({ ...site, node: 'not a node', contentType: 'article', attributes: {}, returnErrors: true }),
+    /"node" must be a node ID/
+  );
+  await assert.rejects(actions.createContent({ ...site, returnErrors: true }), /"contentType" param is required/);
+});
