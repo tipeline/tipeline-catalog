@@ -1,8 +1,8 @@
 schemaVersion: 4
 name: Drupal Ops
-version: "1.10.2"
+version: "1.11.0"
 description: |
-  Every Drupal site you look after on one page: the list opens right away from your Google Sheet with what the latest check found (a clock shows how old it is), and "Check all sites" fills in each site's health, security updates, errors, configuration drift and administrators. Open a site to check it again on its own, run a single check, back it up, deploy, copy its database to another of its environments (never into production), restore a backup, open an update pull request or send a login link. Deploys, syncs and restores wait for your approval under Approvals.
+  Every Drupal site you look after on one page: the list opens right away from your Google Sheet with what the latest check found (a clock shows how old it is), and "Check all sites" fills in each site's health, security updates, errors, configuration drift and administrators. Open a site to check it again on its own, run a single check (broken links in its content too), back it up, deploy, copy its database to another of its environments (never into production), restore a backup, open an update pull request or send a login link. Deploys, syncs and restores wait for your approval under Approvals.
 
   The sites come from a Google Sheet, one row per site (App, Environment, Name (optional: empty = the App and Environment, e.g. Tico Guide (live)), Production (ticked = nothing is ever copied into it), Site address, SSH host, SSH user, Key file, Project folder, Repository, Checks; an app's rows are its environments, and a site's database can be copied to any of the others that isn't production); set DRUPAL_SITES_SHEET in ~/.tipeline/.env to its link, plus GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for the sign-in. Every key's passphrase is DRUSH_SSH_PASSPHRASE. Schedule "Drupal: Check all sites" too (say every morning) to get its alert and email when a site needs a look. Needs the Drush, Google Sheets, Google Drive and GitHub plugins from the hub, and Drush on each site's server.
 author: Tipeline
@@ -21,6 +21,7 @@ workflows:
   restore: { hub: drupal-restore-backup }
   loginLink: { hub: drupal-login-link }
   updatePr: { hub: drupal-update-pull-request }
+  brokenLinks: { hub: drupal-broken-links }
 
 state:
   siteResult: ''
@@ -225,6 +226,7 @@ pages:
             - { key: errors24h, label: Errors (24 h), format: number }
             - { key: configChanges, label: Config changes, format: number }
             - { key: adminsToReview, label: Admins to check, format: number }
+            - { key: brokenLinks, label: Broken links, format: number }
             - { key: certificateDaysLeft, label: Certificate (days left), format: number }
             - { key: checkedAt, label: Checked, format: datetime }
           columns:
@@ -336,6 +338,21 @@ pages:
       config:
         mode: run
         workflow: config
+        inputs:
+          siteUrl: "{{ page.params.site.siteUrl }}"
+          sshHost: "{{ page.params.site.sshHost }}"
+          sshUser: "{{ page.params.site.sshUser }}"
+          sshKeyPath: "{{ page.params.site.sshKeyPath }}"
+          projectDir: "{{ page.params.site.projectDir }}"
+        outputs: [summary]
+        persist: false
+        onSuccess: [{ type: setState, key: siteResult, value: "{{ result.outputs.summary }}" }]
+        onError:
+          - { type: setState, key: siteResult, value: "**It failed:** {{ error.message }}" }
+          - { type: toast, message: "{{ error.message }}", variant: error }
+      brokenLinks:
+        mode: run
+        workflow: brokenLinks
         inputs:
           siteUrl: "{{ page.params.site.siteUrl }}"
           sshHost: "{{ page.params.site.sshHost }}"
@@ -535,9 +552,9 @@ pages:
         name: Check this site
         layout: { x: 10, y: 4, w: 2, h: 6 }
         props:
-          label: "{% if runnables.checkSite.isRunning %}Checking…{% else %}Check this site{% endif %}"
+          label: "{% if runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}Checking…{% else %}Check this site{% endif %}"
           icon: RefreshCw
-          disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or page.params.site.projectDir == blank or page.params.site.sshUser == blank or page.params.site.sshKeyPath == blank %}true{% else %}false{% endif %}"
+          disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning or page.params.site.projectDir == blank or page.params.site.sshUser == blank or page.params.site.sshKeyPath == blank %}true{% else %}false{% endif %}"
         events:
           click: [{ type: run, runnable: checkSite }]
       - id: siteName
@@ -609,17 +626,19 @@ pages:
         layout: { x: 0, y: 0, w: 8, h: 6 }
         props:
           items:
-            - { id: health, label: Health summary, icon: HeartPulse, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning %}true{% else %}false{% endif %}" }
-            - { id: security, label: Security updates, icon: ShieldAlert, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning %}true{% else %}false{% endif %}" }
-            - { id: errors, label: Errors (24 h), icon: TriangleAlert, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning %}true{% else %}false{% endif %}" }
-            - { id: admins, label: Administrators, icon: Users, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning %}true{% else %}false{% endif %}" }
-            - { id: config, label: Config drift, icon: GitCompare, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning %}true{% else %}false{% endif %}" }
+            - { id: health, label: Health summary, icon: HeartPulse, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
+            - { id: security, label: Security updates, icon: ShieldAlert, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
+            - { id: errors, label: Errors (24 h), icon: TriangleAlert, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
+            - { id: admins, label: Administrators, icon: Users, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
+            - { id: config, label: Config drift, icon: GitCompare, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
+            - { id: brokenLinks, label: Broken links, icon: Unlink, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
         events:
           "action:health": [{ type: setState, key: siteAction, value: health }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: health }]
           "action:security": [{ type: setState, key: siteAction, value: security }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: security }]
           "action:errors": [{ type: setState, key: siteAction, value: errors }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: errors }]
           "action:admins": [{ type: setState, key: siteAction, value: admins }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: admins }]
           "action:config": [{ type: setState, key: siteAction, value: config }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: config }]
+          "action:brokenLinks": [{ type: setState, key: siteAction, value: brokenLinks }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: brokenLinks }]
       - id: backupButtons
         type: buttonGroup
         name: Backups
@@ -627,8 +646,8 @@ pages:
         layout: { x: 8, y: 0, w: 4, h: 6 }
         props:
           items:
-            - { id: database, label: Back up database, icon: DatabaseBackup, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning %}true{% else %}false{% endif %}" }
-            - { id: files, label: Back up files, icon: FolderArchive, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning %}true{% else %}false{% endif %}" }
+            - { id: database, label: Back up database, icon: DatabaseBackup, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
+            - { id: files, label: Back up files, icon: FolderArchive, variant: outline, disabled: "{% if runnables.health.isRunning or runnables.security.isRunning or runnables.errors.isRunning or runnables.admins.isRunning or runnables.config.isRunning or runnables.databaseBackup.isRunning or runnables.filesBackup.isRunning or runnables.updatePr.isRunning or runnables.loginLink.isRunning or runnables.checkSite.isRunning or runnables.brokenLinks.isRunning %}true{% else %}false{% endif %}" }
         events:
           "action:database": [{ type: setState, key: siteAction, value: databaseBackup }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: databaseBackup }]
           "action:files": [{ type: setState, key: siteAction, value: filesBackup }, { type: setState, key: siteResult, value: "" }, { type: run, runnable: filesBackup }]
@@ -641,7 +660,7 @@ pages:
         props:
           markdown: true
           content: |
-            {% case state.siteAction %}{% when 'health' %}{% assign what = 'Health summary' %}{% when 'security' %}{% assign what = 'Security updates' %}{% when 'errors' %}{% assign what = 'Errors in the last 24 hours' %}{% when 'admins' %}{% assign what = 'Administrators' %}{% when 'config' %}{% assign what = 'Config drift' %}{% when 'databaseBackup' %}{% assign what = 'Database backup' %}{% when 'filesBackup' %}{% assign what = 'Files backup' %}{% when 'deploy' %}{% assign what = 'Deploy' %}{% when 'sync' %}{% assign what = 'Copy the database' %}{% when 'updatePr' %}{% assign what = 'Update pull request' %}{% when 'restore' %}{% assign what = 'Restore a backup' %}{% when 'loginLink' %}{% assign what = 'Login link' %}{% endcase %}{% if what %}#### {{ what }}
+            {% case state.siteAction %}{% when 'health' %}{% assign what = 'Health summary' %}{% when 'security' %}{% assign what = 'Security updates' %}{% when 'errors' %}{% assign what = 'Errors in the last 24 hours' %}{% when 'admins' %}{% assign what = 'Administrators' %}{% when 'config' %}{% assign what = 'Config drift' %}{% when 'brokenLinks' %}{% assign what = 'Broken links' %}{% when 'databaseBackup' %}{% assign what = 'Database backup' %}{% when 'filesBackup' %}{% assign what = 'Files backup' %}{% when 'deploy' %}{% assign what = 'Deploy' %}{% when 'sync' %}{% assign what = 'Copy the database' %}{% when 'updatePr' %}{% assign what = 'Update pull request' %}{% when 'restore' %}{% assign what = 'Restore a backup' %}{% when 'loginLink' %}{% assign what = 'Login link' %}{% endcase %}{% if what %}#### {{ what }}
 
             {% if state.siteResult != blank %}{{ state.siteResult }}{% else %}Running…{% endif %}{% else %}Run a check or an action: its result shows here.{% endif %}
 
