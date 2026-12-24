@@ -37,6 +37,11 @@
  * envelope (e.g. attributes: { title, body: { value, format } }); see
  * https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module
  *
+ * Errors: a Drupal API error (or no answer from the site) fails the step. With
+ * `returnErrors` on, the action returns { error, status } instead, so a workflow
+ * that saves many nodes can note which ones Drupal refused and why, and carry
+ * on (`onError: continue` would lose the message). Wrong params still fail.
+ *
  * Usage in a task YAML: see plugins/drupal/examples/drupal-demo.yml
  */
 
@@ -50,6 +55,30 @@ function requireParam(params, name, actionName) {
     throw new Error(`drupal.${actionName}: "${name}" param is required`);
   }
   return value;
+}
+
+// Booleans can arrive as 'true'/'false' strings from a template.
+function isTrue(value) {
+  return value === true || value === 'true';
+}
+
+// An error about the site (an HTTP error, no answer, no such node or content
+// type) rather than about the params: what returnErrors returns instead of throwing.
+function siteError(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+// Runs an action; with returnErrors on, a site error comes back as
+// { error, status } (status 0 when the site didn't answer) instead of failing.
+async function returningErrors(params, run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (!isTrue(params?.returnErrors) || error.status === undefined) throw error;
+    return { error: error.message, status: error.status };
+  }
 }
 
 // attributes/relationships/headers are objects. Typed into the builder's
@@ -93,25 +122,31 @@ function errorMessage(body) {
 async function drupalFetch(baseUrl, auth, pathAndQuery, init = {}) {
   const url = `${siteRoot(baseUrl)}${pathAndQuery}`;
   const method = (init.method ?? 'GET').toUpperCase();
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: auth,
-      Accept: 'application/vnd.api+json',
-      ...init.headers,
-    },
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      headers: {
+        Authorization: auth,
+        Accept: 'application/vnd.api+json',
+        ...init.headers,
+      },
+    });
+  } catch (error) {
+    // No answer at all: DNS, refused connection, certificate, timeout.
+    const reason = error.cause?.message || error.message;
+    throw siteError(`Drupal API error: no answer from the site - ${reason} (${method} ${url})`, 0);
+  }
 
   if (!response.ok) {
     const message = errorMessage(await response.text());
     // HTTP/2 responses have no status text; use the standard name instead.
     const statusText = response.statusText || STATUS_CODES[response.status] || '';
     // The URL is in the message so a 404 says which path didn't exist.
-    const error = new Error(
-      `Drupal API error: ${response.status} ${statusText} - ${message} (${method} ${url})`
+    throw siteError(
+      `Drupal API error: ${response.status} ${statusText} - ${message} (${method} ${url})`,
+      response.status
     );
-    error.status = response.status;
-    throw error;
   }
 
   return response;
@@ -161,8 +196,9 @@ async function nodeBundles(baseUrl, auth, actionName) {
     index = await (await drupalFetch(baseUrl, auth, '/jsonapi')).json();
   } catch (error) {
     if (error.status === 404) {
-      throw new Error(
-        `drupal.${actionName}: no JSON:API at ${siteRoot(baseUrl)}/jsonapi. Check that "baseUrl" is the site root and that the JSON:API module is enabled.`
+      throw siteError(
+        `drupal.${actionName}: no JSON:API at ${siteRoot(baseUrl)}/jsonapi. Check that "baseUrl" is the site root and that the JSON:API module is enabled.`,
+        404
       );
     }
     throw error;
@@ -234,8 +270,9 @@ async function nidFromUrl(baseUrl, auth, url, actionName) {
   const fromPage = nidFromHtml(html);
   if (fromPage) return fromPage;
 
-  throw new Error(
-    `drupal.${actionName}: couldn't find the node behind ${url.href}: the path_alias API gave nothing for this account (it needs "administer url aliases") and the page shows no node ID. Pass its node ID or UUID instead.`
+  throw siteError(
+    `drupal.${actionName}: couldn't find the node behind ${url.href}: the path_alias API gave nothing for this account (it needs "administer url aliases") and the page shows no node ID. Pass its node ID or UUID instead.`,
+    404
   );
 }
 
@@ -249,8 +286,9 @@ async function explainMissingBundle(params, contentType, actionName) {
     return;
   }
   if (!bundles.includes(contentType)) {
-    throw new Error(
-      `drupal.${actionName}: the site has no content type "${contentType}". Use its machine name: ${bundles.join(', ')}`
+    throw siteError(
+      `drupal.${actionName}: the site has no content type "${contentType}". Use its machine name: ${bundles.join(', ')}`,
+      404
     );
   }
 }
@@ -309,7 +347,7 @@ async function resolveNode(params, actionName, include = '') {
   const where = contentType
     ? `content type "${contentType}"`
     : `any content type (${bundles.join(', ') || 'none found'})`;
-  throw new Error(`drupal.${actionName}: no node with ${what} in ${where}, or this account can't see it`);
+  throw siteError(`drupal.${actionName}: no node with ${what} in ${where}, or this account can't see it`, 404);
 }
 
 const BASE_URL_PARAM = {
@@ -339,6 +377,15 @@ const NODE_PARAM = {
   required: true,
 };
 
+const RETURN_ERRORS_PARAM = {
+  name: 'returnErrors',
+  type: 'boolean',
+  label: 'Return errors',
+  description:
+    "On: when Drupal refuses the request or the site doesn't answer, the step returns { error, status } (status 0 = no answer) instead of failing, so a loop can note it and carry on. Off: the step fails.",
+  default: false,
+};
+
 const OPTIONAL_CONTENT_TYPE_PARAM = {
   name: 'contentType',
   type: 'string',
@@ -347,139 +394,144 @@ const OPTIONAL_CONTENT_TYPE_PARAM = {
     "Machine name, e.g. 'article' or 'page'. Optional: left empty, the plugin finds it (a few extra requests).",
 };
 
+const ACTIONS = {
+  async createContent(params) {
+    requireParam(params, 'baseUrl', 'createContent');
+    const auth = requireParam(params, 'auth', 'createContent');
+    const contentType = String(requireParam(params, 'contentType', 'createContent')).trim();
+    const attributes = parseJsonParam(
+      requireParam(params, 'attributes', 'createContent'),
+      'attributes',
+      'createContent'
+    );
+    const relationships = parseJsonParam(params?.relationships, 'relationships', 'createContent');
+
+    const response = await withBundleCheck(params, contentType, 'createContent', () =>
+      drupalFetch(params.baseUrl, auth, `/jsonapi/node/${contentType}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/vnd.api+json' },
+        body: JSON.stringify({
+          data: {
+            type: `node--${contentType}`,
+            attributes,
+            ...(relationships ? { relationships } : {}),
+          },
+        }),
+      })
+    );
+
+    return (await response.json()).data;
+  },
+
+  async getContent(params) {
+    requireParam(params, 'baseUrl', 'getContent');
+    requireParam(params, 'auth', 'getContent');
+    const include = params?.include || '';
+
+    // With "include", JSON:API sends the related entities (tags, media, …)
+    // in a top-level "included" array next to "data"; it's added to the node
+    // so the workflow gets them, not only their ids under relationships.
+    const withIncluded = (data, included) => (include ? { ...data, included: included ?? [] } : data);
+
+    const node = await resolveNode(params, 'getContent', include);
+    if (node.data) return withIncluded(node.data, node.included);
+
+    const query = include ? `?include=${encodeURIComponent(include)}` : '';
+    const response = await withBundleCheck(params, node.bundle, 'getContent', () =>
+      drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}${query}`)
+    );
+    const body = await response.json();
+    return withIncluded(body.data, body.included);
+  },
+
+  async updateContent(params) {
+    requireParam(params, 'baseUrl', 'updateContent');
+    requireParam(params, 'auth', 'updateContent');
+    requireParam(params, 'node', 'updateContent');
+    const attributes = parseJsonParam(params?.attributes, 'attributes', 'updateContent');
+    const relationships = parseJsonParam(params?.relationships, 'relationships', 'updateContent');
+
+    if (!attributes && !relationships) {
+      throw new Error(
+        'drupal.updateContent: at least one of "attributes" or "relationships" is required'
+      );
+    }
+
+    const node = await resolveNode(params, 'updateContent');
+    const response = await withBundleCheck(params, node.bundle, 'updateContent', () =>
+      drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/vnd.api+json' },
+        body: JSON.stringify({
+          data: {
+            type: `node--${node.bundle}`,
+            id: node.uuid,
+            ...(attributes ? { attributes } : {}),
+            ...(relationships ? { relationships } : {}),
+          },
+        }),
+      })
+    );
+
+    return (await response.json()).data;
+  },
+
+  async deleteContent(params) {
+    requireParam(params, 'baseUrl', 'deleteContent');
+    requireParam(params, 'auth', 'deleteContent');
+
+    const node = await resolveNode(params, 'deleteContent');
+    await withBundleCheck(params, node.bundle, 'deleteContent', () =>
+      drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}`, {
+        method: 'DELETE',
+      })
+    );
+
+    return { uuid: node.uuid, contentType: node.bundle, deleted: true };
+  },
+
+  async apiCall(params) {
+    const baseUrl = requireParam(params, 'baseUrl', 'apiCall');
+    const auth = requireParam(params, 'auth', 'apiCall');
+    const path = requireParam(params, 'path', 'apiCall');
+    const method = params?.method || 'GET';
+    const headers = parseJsonParam(params?.headers, 'headers', 'apiCall');
+    let body = params?.body;
+    // An empty textarea submits '' rather than leaving the key out. The body
+    // isn't parsed: a typed string is sent as-is, an object from a
+    // {= name =} reference is JSON-stringified.
+    const hasBody = body !== undefined && body !== '';
+    if (hasBody && ['GET', 'HEAD'].includes(method.toUpperCase())) {
+      throw new Error(`drupal.apiCall: "body" cannot be used with method "${method}" — GET/HEAD requests cannot carry a body.`);
+    }
+    if (hasBody && typeof body !== 'string') {
+      body = JSON.stringify(body);
+    }
+
+    const response = await drupalFetch(baseUrl, auth, path, {
+      method,
+      ...(headers ? { headers } : {}),
+      ...(hasBody ? { body } : {}),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    return contentType.includes('json') ? await response.json() : await response.text();
+  },
+};
+
 export default {
   group: 'drupal',
   name: 'Drupal',
   description:
     'Creates, reads, updates, and deletes Drupal content via JSON:API, plus a generic authorized API call.',
   author: 'Tipeline',
-  version: '1.0.7',
+  version: '1.1.0',
   image: 'image.png',
 
-  actions: {
-    async createContent(params) {
-      requireParam(params, 'baseUrl', 'createContent');
-      const auth = requireParam(params, 'auth', 'createContent');
-      const contentType = String(requireParam(params, 'contentType', 'createContent')).trim();
-      const attributes = parseJsonParam(
-        requireParam(params, 'attributes', 'createContent'),
-        'attributes',
-        'createContent'
-      );
-      const relationships = parseJsonParam(params?.relationships, 'relationships', 'createContent');
-
-      const response = await withBundleCheck(params, contentType, 'createContent', () =>
-        drupalFetch(params.baseUrl, auth, `/jsonapi/node/${contentType}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/vnd.api+json' },
-          body: JSON.stringify({
-            data: {
-              type: `node--${contentType}`,
-              attributes,
-              ...(relationships ? { relationships } : {}),
-            },
-          }),
-        })
-      );
-
-      return (await response.json()).data;
-    },
-
-    async getContent(params) {
-      requireParam(params, 'baseUrl', 'getContent');
-      requireParam(params, 'auth', 'getContent');
-      const include = params?.include || '';
-
-      // With "include", JSON:API sends the related entities (tags, media, …)
-      // in a top-level "included" array next to "data"; it's added to the node
-      // so the workflow gets them, not only their ids under relationships.
-      const withIncluded = (data, included) => (include ? { ...data, included: included ?? [] } : data);
-
-      const node = await resolveNode(params, 'getContent', include);
-      if (node.data) return withIncluded(node.data, node.included);
-
-      const query = include ? `?include=${encodeURIComponent(include)}` : '';
-      const response = await withBundleCheck(params, node.bundle, 'getContent', () =>
-        drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}${query}`)
-      );
-      const body = await response.json();
-      return withIncluded(body.data, body.included);
-    },
-
-    async updateContent(params) {
-      requireParam(params, 'baseUrl', 'updateContent');
-      requireParam(params, 'auth', 'updateContent');
-      requireParam(params, 'node', 'updateContent');
-      const attributes = parseJsonParam(params?.attributes, 'attributes', 'updateContent');
-      const relationships = parseJsonParam(params?.relationships, 'relationships', 'updateContent');
-
-      if (!attributes && !relationships) {
-        throw new Error(
-          'drupal.updateContent: at least one of "attributes" or "relationships" is required'
-        );
-      }
-
-      const node = await resolveNode(params, 'updateContent');
-      const response = await withBundleCheck(params, node.bundle, 'updateContent', () =>
-        drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/vnd.api+json' },
-          body: JSON.stringify({
-            data: {
-              type: `node--${node.bundle}`,
-              id: node.uuid,
-              ...(attributes ? { attributes } : {}),
-              ...(relationships ? { relationships } : {}),
-            },
-          }),
-        })
-      );
-
-      return (await response.json()).data;
-    },
-
-    async deleteContent(params) {
-      requireParam(params, 'baseUrl', 'deleteContent');
-      requireParam(params, 'auth', 'deleteContent');
-
-      const node = await resolveNode(params, 'deleteContent');
-      await withBundleCheck(params, node.bundle, 'deleteContent', () =>
-        drupalFetch(params.baseUrl, params.auth, `/jsonapi/node/${node.bundle}/${node.uuid}`, {
-          method: 'DELETE',
-        })
-      );
-
-      return { uuid: node.uuid, contentType: node.bundle, deleted: true };
-    },
-
-    async apiCall(params) {
-      const baseUrl = requireParam(params, 'baseUrl', 'apiCall');
-      const auth = requireParam(params, 'auth', 'apiCall');
-      const path = requireParam(params, 'path', 'apiCall');
-      const method = params?.method || 'GET';
-      const headers = parseJsonParam(params?.headers, 'headers', 'apiCall');
-      let body = params?.body;
-      // An empty textarea submits '' rather than leaving the key out. The body
-      // isn't parsed: a typed string is sent as-is, an object from a
-      // {= name =} reference is JSON-stringified.
-      const hasBody = body !== undefined && body !== '';
-      if (hasBody && ['GET', 'HEAD'].includes(method.toUpperCase())) {
-        throw new Error(`drupal.apiCall: "body" cannot be used with method "${method}" — GET/HEAD requests cannot carry a body.`);
-      }
-      if (hasBody && typeof body !== 'string') {
-        body = JSON.stringify(body);
-      }
-
-      const response = await drupalFetch(baseUrl, auth, path, {
-        method,
-        ...(headers ? { headers } : {}),
-        ...(hasBody ? { body } : {}),
-      });
-
-      const contentType = response.headers.get('content-type') || '';
-      return contentType.includes('json') ? await response.json() : await response.text();
-    },
-  },
+  // Every action, with returnErrors handled in one place.
+  actions: Object.fromEntries(
+    Object.entries(ACTIONS).map(([name, run]) => [name, (params, task) => returningErrors(params, () => run(params, task))])
+  ),
 
   params: {
     createContent: [
@@ -509,6 +561,7 @@ export default {
         description:
           'Optional JSON:API relationships object (e.g. field_tags). Type literal JSON, or a {= varName =} reference.',
       },
+      RETURN_ERRORS_PARAM,
     ],
     getContent: [
       BASE_URL_PARAM,
@@ -522,6 +575,7 @@ export default {
         description:
           'Comma-separated relationship names to include (JSON:API "include" param), e.g. "field_tags". The related entities come back in the node\'s "included" array.',
       },
+      RETURN_ERRORS_PARAM,
     ],
     updateContent: [
       BASE_URL_PARAM,
@@ -543,8 +597,9 @@ export default {
         label: 'Relationships',
         description: 'Relationship values to update, as literal JSON or a {= varName =} reference.',
       },
+      RETURN_ERRORS_PARAM,
     ],
-    deleteContent: [BASE_URL_PARAM, AUTH_PARAM, NODE_PARAM, OPTIONAL_CONTENT_TYPE_PARAM],
+    deleteContent: [BASE_URL_PARAM, AUTH_PARAM, NODE_PARAM, OPTIONAL_CONTENT_TYPE_PARAM, RETURN_ERRORS_PARAM],
     apiCall: [
       BASE_URL_PARAM,
       AUTH_PARAM,
@@ -579,6 +634,7 @@ export default {
         description:
           'Optional request body — not allowed with GET/HEAD. Type it directly (JSON, form-encoded, XML, anything — sent as-is), or a {= varName =} reference to an object variable (JSON-stringified automatically).',
       },
+      RETURN_ERRORS_PARAM,
     ],
   },
 
@@ -605,9 +661,9 @@ export default {
     },
     updateContent: {
       description:
-        'Updates a node given by node ID, UUID or URL. Pass "attributes" and/or "relationships"; at least one is required. Fields you leave out keep their current values.',
+        'Updates a node given by node ID, UUID or URL. Pass "attributes" and/or "relationships"; at least one is required. Fields you leave out keep their current values. With "returnErrors" on, a refused update returns { error, status } instead of failing the step.',
       example:
-        "- group: drupal\n  name: updateContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '{{ newNode.id }}'\n    contentType: article\n    attributes:\n      title: 'Updated title'\n  destination: updatedNode",
+        "- group: drupal\n  name: updateContent\n  params:\n    baseUrl: 'https://example.com'\n    auth: 'Basic {{ drupalAuth }}'\n    node: '{{ newNode.id }}'\n    contentType: article\n    attributes:\n      title: 'Updated title'\n    returnErrors: true\n  destination: updatedNode",
     },
     deleteContent: {
       description:
