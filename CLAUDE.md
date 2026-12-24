@@ -571,7 +571,8 @@ plugin's docs examples and every plugin step in every YAML against that action's
   from the Local Hub. 1.0.1 (and `drupal-patch-pull-request` 1.0.3): GitLab's `state::rtbc` reads "RTBC", not "Rtbc".
   The maintainer then ran 1.0.0 and 1.0.1 in the desktop app (2026-12-22), installed from the Local Hub, against the
   main fixture: every status, RTBC, the alert raised and then updated. On `hub-release.json`.
-- New, merged into dev (2026-12-23, https://github.com/tipeline/tipeline-catalog/pull/56), not released: workflow `drupal-broken-links` 1.0.0, the first
+- Released 2026-12-23 (catalog https://github.com/tipeline/tipeline-catalog/pull/56, dev → main https://github.com/tipeline/tipeline-catalog/pull/58,
+  hub https://github.com/tipeline/tipeline-hub/pull/35): workflow `drupal-broken-links` 1.0.0, the first
   content workflow. One `drush php:eval` reads the links in text, text-with-summary and link fields of nodes, terms,
   blocks, menu links and paragraphs (a paragraph counts for the page it's on; one from an older revision is skipped),
   every translation, published only unless asked. Links to the site are checked inside Drupal: path validator (aliases,
@@ -586,7 +587,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
   addresses, `entity:` link, 410, expired certificate, ignored), "include unpublished", external off, the clean path
   (alert resolved, then raised again), a wrong folder. Test content deleted. The maintainer then ran it in the desktop
   app (2026-12-23), installed from the Local Hub, against staging. On `hub-release.json`. Not run: email.
-- New, not released (2026-12-23, branch `feat/drupal-ops-broken-links`):
+- Released 2026-12-23 with `drupal-broken-links` (catalog https://github.com/tipeline/tipeline-catalog/pull/57):
   `drupal-check-all-sites` 1.7.0 adds "Check links too" (`checkLinks`, off by default: links to other sites make it
   slow on big sites). It runs the broken links PHP per site and adds `brokenLinks` and `brokenLinkPages` to each row
   (null when off), a warning, and `totals.brokenLinks` (sites with broken links). The PHP is a copy of
