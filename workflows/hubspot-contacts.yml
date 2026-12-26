@@ -1,12 +1,12 @@
-version: 1.0.0
+version: 1.0.1
 name: 'HubSpot: Contacts matching a search'
 description: |
-  HubSpot CRM contacts matching a name, email or company search, optionally only in one
-  lifecycle stage (lead, customer...). Returns each contact's name, email, company, phone,
-  stage and link, how many there are, and a summary.
+  HubSpot CRM contacts matching a name, email or company search, optionally only in one lifecycle stage (lead, customer...). Returns each contact's name, email, company, phone, stage and link, how many there are, and a summary.
 
-  Needs the HubSpot plugin (group hubspot) from the hub and a private app token with
-  crm.objects.contacts.read in HUBSPOT_TOKEN (~/.tipeline/.env).
+  ## Requirements
+
+  - The **HubSpot** plugin (group `hubspot`) from the hub.
+  - A private app token with `crm.objects.contacts.read` in `HUBSPOT_TOKEN` (`~/.tipeline/.env`).
 author: Tipeline
 tags: [hubspot, contacts, crm, leads, customers, people, sales, prospects]
 

@@ -1,11 +1,29 @@
-version: 1.0.2
+version: 1.0.3
 name: 'Drupal: Security updates needed by a site'
 description: |
   Checks a Drupal site's installed core and modules (from its composer.lock) against drupal.org's security advisories, and optionally its PHP libraries (Symfony, Guzzle, Twig, …) with composer audit. Returns whether the site is secure, the packages to update, each advisory with its risk and link, and a summary.
 
-  Meant to run on a schedule, say every morning (drupal.org publishes advisories on Wednesdays): when updates are needed it raises an alert in Tipeline (Needs you), critical for Critical and Highly critical advisories, which closes again on the first run that finds none, and it can email the summary too. It only reads; it doesn't update anything. Update with composer update drupal/<project> --with-all-dependencies ("drupal/core-*" for core), then drush updatedb.
+  ## When it alerts
 
-  Needs the Drush plugin (group drush) from the hub, and on the site's server Drush and the project's composer.lock (and Composer, to check PHP libraries). The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/ and composer.lock). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  Meant to run on a schedule, say every morning (drupal.org publishes advisories on Wednesdays): when updates are needed it raises an alert in Tipeline (**Needs you**), critical for **Critical** and **Highly critical** advisories, which closes again on the first run that finds none, and it can email the summary too.
+
+  ## Updating
+
+  It only reads; **it doesn't update anything**. Update with `composer update drupal/<project> --with-all-dependencies` (`drupal/core-*` for core), then `drush updatedb`.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - On the site's server: Drush and the project's `composer.lock` (and Composer, to check PHP libraries).
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/` and `composer.lock`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, security, updates, advisories, sa-core, sa-contrib, vulnerabilities, cve, composer, audit, patches, modules, core, outdated, monitoring, report, alert, weekly]
 

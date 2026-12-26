@@ -1,13 +1,15 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Notion: Rows from a database'
 description: |
-  Reads the rows of a Notion database, optionally only those where one property has a
-  given value (such as Status = Done). Returns each row's title, link and properties as
-  plain values, the property names, how many rows there are, and a summary.
+  Reads the rows of a Notion database, optionally only those where one property has a given value (such as Status = Done). Returns each row's title, link and properties as plain values, the property names, how many rows there are, and a summary.
 
-  Needs the Notion plugin (group notion) from the hub and an internal integration token in
-  NOTION_TOKEN (~/.tipeline/.env). Share the database with the integration in Notion
-  (••• → Connections). Other workflows can call it to read a database.
+  Other workflows can call it to read a database.
+
+  ## Requirements
+
+  - The **Notion** plugin (group `notion`) from the hub.
+  - An internal integration token in `NOTION_TOKEN` (`~/.tipeline/.env`).
+  - **Share the database with the integration** in Notion (••• → Connections).
 author: Tipeline
 tags: [notion, database, table, rows, pages, records, tasks, data]
 

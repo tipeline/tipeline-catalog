@@ -1,13 +1,42 @@
-version: 1.0.2
+version: 1.0.3
 name: 'Drupal: AI drafts for missing summaries, meta descriptions and tags'
 description: |
   Finds Drupal pages (nodes) with a missing summary, meta description, meta title or tags, has an AI model draft them, puts the drafts in a Google Sheet for review, and writes the approved ones to the site. Returns the drafts it added, what it applied (or why it couldn't), and a summary.
 
-  Each run reads the site in one pass (published content only unless you ask, newest first, up to "Most pages per run"), skips pages already in the sheet (waiting, approved, or applied or rejected less than "Days before asking again" ago), and sends each page's title and text to the model, a few pages per request, with the rules for each field: summaries of 120–300 characters, meta descriptions of 70–160, meta titles up to 60 with the site name the site already adds, and tags picked only from the terms the field's vocabulary has. "Also fix too short or too long" drafts new text for values outside those lengths too. The drafts go to the sheet as pending, with the page's link, edit link, current value and confidence. In review mode the run then waits for approval: set Status to approved on the rows to apply (edit Proposed first if you like) and rejected on the others, then approve the run; it saves the approved rows as a new revision and writes applied, or the reason, back to each row. A row whose value changed on the site since it was drafted isn't applied. Draft mode only fills the sheet (for a schedule); apply mode only applies rows already marked approved.
+  ## How it works
 
-  Meta titles and descriptions are written to the content type's Metatag field; a content type without one is skipped for those (when its meta description comes from the summary, as in Metatag's default, filling summaries fills it). Review mode must run from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved.
+  1. It reads the site in one pass: published content only unless you ask, newest first, up to **Most pages per run**.
+  2. It skips pages already in the sheet (waiting, approved, or applied or rejected less than **Days before asking again** ago).
+  3. It sends each page's title and text to the model, a few pages per request, with the rules for each field:
+     - summaries of 120–300 characters
+     - meta descriptions of 70–160
+     - meta titles up to 60, with the site name the site already adds
+     - tags picked only from the terms the field's vocabulary has
 
-  Needs the Drush plugin (group drush) and the Google Sheets plugin (group googlesheets) from the hub, and Drush on the site's server (Drupal 10 or 11; Metatag 2 for meta tags). The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. The model's API key is ANTHROPIC_API_KEY, OPENAI_API_KEY or DEEPSEEK_API_KEY in .env, by "AI provider"; the page text goes to that provider. GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for the Google sign-in (kept in the global variable googleSheetsToken if it exists).
+     **Also fix too short or too long** drafts new text for values outside those lengths too.
+  4. The drafts go to the sheet as `pending`, with the page's link, edit link, current value and confidence.
+
+  ## Modes
+
+  - **Review** waits for approval after drafting. Set **Status** to `approved` on the rows to apply (edit **Proposed** first if you like) and `rejected` on the others, then approve the run. It saves the approved rows as a new revision and writes `applied`, or the reason, back to each row. A row whose value changed on the site since it was drafted isn't applied.
+  - **Draft** only fills the sheet (for a schedule).
+  - **Apply** only applies rows already marked `approved`.
+
+  Meta titles and descriptions are written to the content type's Metatag field; a content type without one is skipped for those (when its meta description comes from the summary, as in Metatag's default, filling summaries fills it). Review mode must run from Tipeline (Workflows or an app), not with `tipeline workflow run <file>`: approvals need the run to be saved.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) and the **Google Sheets** plugin (group `googlesheets`) from the hub.
+  - Drush on the site's server (Drupal 10 or 11; Metatag 2 for meta tags).
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  The model's API key is `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `DEEPSEEK_API_KEY` in `.env`, by **AI provider**; **the page text goes to that provider**. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for the Google sign-in (kept in the global variable `googleSheetsToken` if it exists).
 author: Tipeline
 tags: [drupal, drush, ai, llm, content, seo, summary, summaries, teaser, meta-description, meta-title, metatag, tags, taxonomy, backfill, bulk, review, approval, google-sheets, sheets, openai, anthropic, claude, deepseek]
 

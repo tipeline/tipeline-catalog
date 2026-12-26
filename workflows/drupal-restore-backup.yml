@@ -1,11 +1,38 @@
-version: 1.1.3
+version: 1.1.4
 name: 'Drupal: Restore a backup of a site (database or files)'
 description: |
   Restores a Drupal site from a backup, after someone approves it: a database dump (.sql or .sql.gz) replaces the database, a files archive (.tar.gz) puts back the public files folder. Before changing anything it makes a fresh backup of what's there now, so the restore can be undone. Returns what was restored, where that fresh backup is, and a summary.
 
-  Steps: the run waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). Then the backup of the current state is saved next to your other backups with "before-restore" in its name; if that fails, nothing is restored. The backup is uploaded to the server and checked, then imported: for the database, drush sql:drop and sql:query (tables not in the backup are removed); for files, tar extracts it over the files folder, keeping files added since unless "Remove files not in the backup" is on (folders, and the generated css, js, php and styles folders, are always kept). The SSH user needs write access to the files folder. Caches are rebuilt at the end. To undo, run this workflow again with the before-restore file. Takes backups made by "Drupal: Database backup of a site" and "Drupal: Files backup of a site", or any .sql/.sql.gz dump, or a .tar.gz whose paths start at the files folder.
+  ## Steps
 
-  Needs the Drush plugin (group drush) from the hub, Drush and tar on the site's server. Run it from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To restore straight from Google Drive, also the Google Drive plugin (group googledrive), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and optionally a global variable "googleDriveToken" (type OAuth Token).
+  1. It **waits for approval** (the Approvals page, or the run's Approve button). Rejected or undecided after 24 hours: nothing happens.
+  2. A backup of the current state is saved next to your other backups with `before-restore` in its name. **If that fails, nothing is restored.**
+  3. The backup is uploaded to the server and checked, then imported:
+     - **Database:** `drush sql:drop` and `sql:query`. Tables not in the backup are removed.
+     - **Files:** `tar` extracts it over the files folder, keeping files added since unless **Remove files not in the backup** is on. Folders, and the generated css, js, php and styles folders, are always kept. The SSH user needs write access to the files folder.
+  4. Caches are rebuilt.
+
+  To undo, run this workflow again with the `before-restore` file.
+
+  ## Backups it takes
+
+  Backups made by **Drupal: Database backup of a site** and **Drupal: Files backup of a site**, or any `.sql`/`.sql.gz` dump, or a `.tar.gz` whose paths start at the files folder.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush and `tar` on the site's server.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  Run it from Tipeline (Workflows or an app), not with `tipeline workflow run <file>`: approvals need the run to be saved.
+
+  To restore straight from Google Drive, also the **Google Drive** plugin (group `googledrive`), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and optionally a global variable `googleDriveToken` (type OAuth Token).
 author: Tipeline
 tags: [drupal, drush, restore, recover, recovery, rollback, roll-back, undo, backup, back-up, database, files, uploads, import, dump, sql, tar, archive, approval, google-drive]
 

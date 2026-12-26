@@ -1,11 +1,30 @@
-version: 1.1.2
+version: 1.1.3
 name: 'Drupal: Database backup of a site'
 description: |
   Backs up a Drupal site's database as one gzipped SQL dump (.sql.gz), saved to a folder on this computer and optionally uploaded to Google Drive. Returns where the backup is, its size, the Drive link and a summary.
 
-  How it works: drush sql:dump writes the dump on the server (under ~/drush-backups), it's downloaded and deleted from the server. The cache, sessions and log tables are dumped empty, which keeps the backup small and loses nothing of value. Restore with "Drupal: Restore a backup". Meant to run by hand or on a schedule, e.g. every night, and before updates.
+  ## How it works
 
-  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To upload to Google Drive, also the Google Drive plugin (group googledrive), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and optionally a global variable "googleDriveToken" (type OAuth Token) so you only sign in once.
+  1. `drush sql:dump` writes the dump on the server (under `~/drush-backups`).
+  2. It's downloaded and deleted from the server.
+
+  The cache, sessions and log tables are dumped empty, which keeps the backup small and loses nothing of value. Restore with **Drupal: Restore a backup**.
+
+  Meant to run by hand or on a schedule, e.g. every night, and before updates.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush on the site's server.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To upload to Google Drive, also the **Google Drive** plugin (group `googledrive`), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and optionally a global variable `googleDriveToken` (type OAuth Token) so you only sign in once.
 author: Tipeline
 tags: [drupal, drush, backup, back-up, database, mysql, mariadb, postgresql, sql, dump, export, snapshot, copy, save, google-drive, drive, storage, nightly]
 

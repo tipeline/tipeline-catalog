@@ -1,11 +1,33 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Drupal: Broken links in a site''s content'
 description: |
   Finds the broken links and images in a Drupal site's content: in body and other text fields, link fields, paragraphs, blocks, taxonomy terms and menu links. Returns each broken link with why it's broken (page not found, missing file, deleted or unpublished content, 404 or an unreachable site) and every page that uses it, with its edit link, plus a summary grouped by page.
 
-  Links to the site itself are checked by Drupal (its routes, path aliases, redirects and the files on disk), so they're right even when the server can't reach its own address; links to other sites are requested from the server, ten at a time. Sites that refuse link checkers (403, 429, sign-in pages) are listed apart, as links to check by hand, not as broken. Unpublished content isn't scanned unless you ask. Meant to run on a schedule, say weekly: when it finds broken links it raises an alert in Tipeline (Needs you) and can email the summary; the first run that finds none closes the alert. It only reads; it doesn't change any content.
+  ## How it checks
 
-  Needs the Drush plugin (group drush) from the hub, Drush on the site's server, Drupal 10 or 11, and outgoing internet access on the server for the links to other sites. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  - **Links to the site itself** are checked by Drupal (its routes, path aliases, redirects and the files on disk), so they're right even when the server can't reach its own address.
+  - **Links to other sites** are requested from the server, ten at a time.
+  - Sites that refuse link checkers (403, 429, sign-in pages) are listed apart, as **links to check by hand**, not as broken.
+  - Unpublished content isn't scanned unless you ask.
+
+  ## When it alerts
+
+  Meant to run on a schedule, say weekly: when it finds broken links it raises an alert in Tipeline (**Needs you**) and can email the summary; the first run that finds none closes the alert. It only reads; it doesn't change any content.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush on the site's server, and Drupal 10 or 11.
+  - Outgoing internet access on the server, for the links to other sites.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, links, broken-links, dead-links, link-checker, linkchecker, '404', not-found, images, missing-files, content, seo, audit, monitoring, alert, weekly]
 

@@ -1,13 +1,13 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Gmail: Unread emails from the last few days'
 description: |
-  Unread emails in your Gmail inbox from the last few days, optionally only from one
-  sender. Returns the sender, subject, date and a short preview of each, how many there
-  are, and a summary.
+  Unread emails in your Gmail inbox from the last few days, optionally only from one sender. Returns the sender, subject, date and a short preview of each, how many there are, and a summary.
 
-  Needs the Gmail plugin (group gmail) from the hub, Google OAuth2 credentials in
-  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally a global
-  variable "gmailToken" (type OAuth Token) so you only sign in once.
+  ## Requirements
+
+  - The **Gmail** plugin (group `gmail`) from the hub.
+  - Google OAuth2 credentials in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (`~/.tipeline/.env`).
+  - Optionally, a global variable `gmailToken` (type OAuth Token), so you only sign in once.
 author: Tipeline
 tags: [gmail, email, inbox, unread, mail, messages, google]
 

@@ -1,11 +1,38 @@
-version: 1.1.3
+version: 1.1.4
 name: 'Drupal: Daily health summary for a site'
 description: |
   Checks a Drupal site's health with Drush and from outside, then sums it up in one message. Covers Drush status, status report errors, errors logged in the last 24 hours, queue backlog, when cron last ran, TLS (SSL) certificate expiry and home page response time. Returns ok, warning or critical, the problems found, the figures and a summary.
 
-  Meant to run on a schedule, say every morning: when something is wrong it raises an alert in Tipeline (Needs you), which closes again on the first run that finds nothing, and it can email the summary too. What counts as a problem: the site not answering, an HTTP error, a page slower than 3 seconds, a certificate with 21 days or less left, a status report error, any error in the log, cron not run for 25 hours, a queue with 500 items or more, or maintenance mode on. The log counts need the Database Logging (dblog) module.
+  ## When it alerts
 
-  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  Meant to run on a schedule, say every morning: when something is wrong it raises an alert in Tipeline (**Needs you**), which closes again on the first run that finds nothing, and it can email the summary too.
+
+  What counts as a problem:
+
+  - the site not answering, or an HTTP error
+  - a page slower than 3 seconds
+  - a certificate with 21 days or less left
+  - a status report error
+  - any error in the log
+  - cron not run for 25 hours
+  - a queue with 500 items or more
+  - maintenance mode on
+
+  The log counts need the **Database Logging** (`dblog`) module.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush on the site's server.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, health, monitoring, uptime, status, errors, logs, watchdog, cron, queues, ssl, tls, certificate, expiry, response-time, daily, report, check]
 

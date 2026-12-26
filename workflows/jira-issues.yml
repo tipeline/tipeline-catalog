@@ -1,13 +1,12 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Jira: Issues matching a JQL search'
 description: |
-  Jira issues matching a JQL search, or the unresolved issues of a project when no JQL is
-  given. Returns each issue's key, summary, status, assignee, priority and link, counts by
-  status, how many there are, and a summary.
+  Jira issues matching a JQL search, or the unresolved issues of a project when no JQL is given. Returns each issue's key, summary, status, assignee, priority and link, counts by status, how many there are, and a summary.
 
-  Needs the Jira plugin (group jira) from the hub, and JIRA_SITE_URL, JIRA_EMAIL and
-  JIRA_API_TOKEN in ~/.tipeline/.env (an API token from
-  id.atlassian.com/manage-profile/security/api-tokens).
+  ## Requirements
+
+  - The **Jira** plugin (group `jira`) from the hub.
+  - `JIRA_SITE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in `~/.tipeline/.env`. Create the API token at [id.atlassian.com/manage-profile/security/api-tokens](https://id.atlassian.com/manage-profile/security/api-tokens).
 author: Tipeline
 tags: [jira, issues, tickets, bugs, backlog, sprint, jql, atlassian, tasks]
 
