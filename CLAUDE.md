@@ -403,7 +403,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 36 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
+- 23 plugins (versions in each `index.mjs`) and 37 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations), `slack` (1.1.0, first released 2026-12-12, with a setup guide and app manifest), `github` (1.1.0, first released 2026-12-14, 42 actions with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
@@ -624,6 +624,33 @@ plugin's docs examples and every plugin step in every YAML against that action's
   text; `jira-issues` 1.0.1 and the drupal demo had the same gap). 1.0.1's import, update and unchanged rerun ran in
   Core from the CLI against staging (http://127.0.0.1:8082), then the maintainer ran 1.0.1 in the desktop app from the
   Local Hub (update, auth redacted). On `hub-release.json` with `drupal` 1.1.0.
+- New (2026-12-24, branch `feat/drupal-content-backfill`), on `hub-release.json`: workflow `drupal-content-backfill` 1.0.2,
+  the first AI workflow (the content-governance report's priority 1, replacing the planned `drupal-ai-summaries`). One
+  `drush php:eval` (`READ_PHP`) finds pages with an empty (or, with "Also fix too short or too long", out-of-range)
+  summary, meta description, meta title (Metatag's effective values, tokens replaced) or tags (only terms the field's
+  vocabulary has); `ai.prompt` drafts five pages per request as JSON; a script cleans and cuts each value; rows go to a
+  Google Sheet tab as pending (Site, Node, Language, …, Current, Proposed, Confidence, Status, Message, Updated); review
+  mode waits on `approval.request` (`onReject: continue`, "Time to review" default 7d), re-reads the sheet and applies
+  the approved rows with a second `drush php:eval` (`APPLY_PHP`): one new revision per page, a row whose value changed
+  since the draft is refused. Modes draft and apply for schedules. Writes go through Drush, not JSON:API (no
+  `jsonapi`/`basic_auth` needed, and Metatag's field is written with `metatag_data_encode`). Keys:
+  `ANTHROPIC_API_KEY`/`OPENAI_API_KEY`/`DEEPSEEK_API_KEY`. Run by Claude against staging (port 2223) with a Node harness
+  (the workflow's own scripts + real Drush over SSH, a canned model reply, a fake sheet): the read (282 pages, the
+  Metatag note), and the apply on test hotels 2045/2048 (summary, edited summary, tags; revisions logged; a second apply
+  refused as changed), then put back. The maintainer then ran it in the desktop app (2026-12-24), installed from the
+  Local Hub, against staging's test hotels with a real model call and a real Google Sheet: review mode drafted 4
+  summaries (short, flagged: the test hotels have a sentence of text; no amenity fitted two of them, so no tags), the
+  run was approved with every row still pending, so nothing was applied (1.0.1 says so plainly); then apply mode
+  applied 2 approved rows, one with an edited Proposed (revisions logged on staging). For meta tags and translations,
+  staging got a Meta tags field on hotels, Spanish and translatable hotels (2026-12-25); the maintainer then ran 1.0.2
+  in the app: a Spanish translation's summary and meta description drafted in Spanish and applied to that translation
+  only (the English page untouched), a too-short meta title drafted and applied to the Meta tags field during the
+  approval (rows marked while the run waited), "Also fix too short or too long", a rejected run and a timed-out one
+  (2m; nothing applied, rows kept pending). 1.0.1 and 1.0.2 only reword the summary (a run approved with no row
+  approved; nothing found with the length switch off). Not run: tags with real terms applied from the app (the Node
+  harness applied them), scheduled runs in draft or apply mode, a site with several Metatag fields.
+  Core's `ai.prompt` defaults to retired models (`claude-3-5-sonnet-20241022`, `gpt-4-turbo-preview`), so the workflow
+  always passes a model; it also sends `top_p` with `temperature`, which didn't break the maintainer's run.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
