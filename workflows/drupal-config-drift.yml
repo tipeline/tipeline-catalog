@@ -1,11 +1,32 @@
-version: 1.0.2
+version: 1.0.3
 name: 'Drupal: Config drift check for a site'
 description: |
   Checks whether a Drupal site's live configuration still matches the exported configuration in its code (config/sync), and lists every difference. Returns whether there is drift, the changed configuration items with how each differs, and a summary.
 
-  Why it matters: settings changed in the admin UI on a live site ("Only in the database" or "Changed on the site") are overwritten by the next deploy that imports configuration, and exported configuration that was never imported ("Only in the code") means a deploy didn't finish. Meant to run on a schedule, say every morning: when it finds drift it raises a warning in Tipeline (Needs you), which closes again on the first run that finds none, and it can email the summary too. Fix it by exporting the change into the code (drush config:export, then commit) or importing the code's version (drush config:import).
+  ## Why it matters
 
-  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  - Settings changed in the admin UI on a live site (**Only in the database** or **Changed on the site**) are **overwritten by the next deploy** that imports configuration.
+  - Exported configuration that was never imported (**Only in the code**) means a deploy didn't finish.
+
+  Meant to run on a schedule, say every morning: when it finds drift it raises a warning in Tipeline (**Needs you**), which closes again on the first run that finds none, and it can email the summary too.
+
+  ## Fixing it
+
+  Export the change into the code (`drush config:export`, then commit), or import the code's version (`drush config:import`).
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush on the site's server.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, config, configuration, drift, config-status, config-sync, export, import, cim, cex, changes, differences, out-of-sync, deploy, monitoring, check, alert, daily]
 

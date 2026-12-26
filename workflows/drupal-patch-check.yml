@@ -1,11 +1,37 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Drupal: Patch check, which of a site''s patches still apply and which are fixed upstream'
 description: |
   Checks every patch a Drupal site applies with composer-patches: whether it still applies to the version installed, whether it applies to the version composer update would bring, and the status of its drupal.org issue (or merge request). Returns whether the patches are fine, one row per patch with what to do about it (keep, remove, reroll before updating, remove when updating), and a summary.
 
-  Meant to run on a schedule, say every week, or before updating a site: a patch that no longer applies breaks composer install or leaves the site without its fix, and one that doesn't apply to the next version blocks the update. Steps: it reads composer.json, composer.lock and the patches (from composer.json or the patches file) in the site's project folder, then, in a temporary folder on the server, runs composer install without plugins and checks each patch against each patched package with git apply (and patch, for fuzz), runs composer update for the patched packages (as far as composer.json allows) and checks them again. A patch that applies backwards is already in that version. The site itself isn't touched, and nothing is changed: remove or replace patches by hand, or with "Drupal: Pull request with a patch from a drupal.org issue". When something needs doing it raises an alert in Tipeline (Needs you), critical when a patch no longer applies, which closes again on the first run with nothing to do, and it can email the summary too.
+  Meant to run on a schedule, say every week, or before updating a site: a patch that no longer applies breaks `composer install` or leaves the site without its fix, and one that doesn't apply to the next version blocks the update.
 
-  Needs no plugin. On the site's server it needs PHP, Composer, curl and git; the server must reach drupal.org and git.drupalcode.org (and the site's package repositories). Composer runs on the server in a temporary folder, so a staging server with the same code is best for a big site. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with composer.json and composer.lock). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  ## Steps
+
+  1. It reads `composer.json`, `composer.lock` and the patches (from `composer.json` or the patches file) in the site's project folder.
+  2. In a temporary folder on the server, it runs `composer install` without plugins and checks each patch against each patched package with `git apply` (and `patch`, for fuzz).
+  3. It runs `composer update` for the patched packages (as far as `composer.json` allows) and checks them again.
+
+  A patch that applies backwards is already in that version. **The site itself isn't touched, and nothing is changed:** remove or replace patches by hand, or with **Drupal: Pull request with a patch from a drupal.org issue**.
+
+  ## When it alerts
+
+  When something needs doing it raises an alert in Tipeline (**Needs you**), critical when a patch no longer applies, which closes again on the first run with nothing to do, and it can email the summary too.
+
+  ## Requirements
+
+  - **No plugin.**
+  - On the site's server: PHP, Composer, `curl` and `git`.
+  - The server must reach drupal.org and git.drupalcode.org (and the site's package repositories).
+  - Composer runs on the server in a temporary folder, so a staging server with the same code is best for a big site.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `composer.json` and `composer.lock`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, patch, patches, composer-patches, cweagans, reroll, issue, drupal.org, merge-request, upstream, fixed, updates, composer, core, contrib, modules, maintenance, monitoring, report, alert, weekly]
 

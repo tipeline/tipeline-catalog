@@ -1,14 +1,15 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Outlook: Unread emails from the last few days'
 description: |
-  Unread emails in your Outlook inbox from the last few days, optionally only from one
-  sender. Returns the sender, subject, date and a short preview of each, how many there
-  are, and a summary.
+  Unread emails in your Outlook inbox from the last few days, optionally only from one sender. Returns the sender, subject, date and a short preview of each, how many there are, and a summary.
 
-  Needs the Outlook plugin (group outlook) from the hub, a Microsoft app registration in
-  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/.tipeline/.env), and optionally a global
-  variable "outlookToken" (type OAuth Token) so you only sign in once. Works with
-  outlook.com and Microsoft 365 accounts.
+  Works with outlook.com and Microsoft 365 accounts.
+
+  ## Requirements
+
+  - The **Outlook** plugin (group `outlook`) from the hub.
+  - A Microsoft app registration in `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (`~/.tipeline/.env`).
+  - Optionally, a global variable `outlookToken` (type OAuth Token), so you only sign in once.
 author: Tipeline
 tags: [outlook, email, inbox, unread, mail, messages, microsoft, office-365, hotmail]
 

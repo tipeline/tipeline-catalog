@@ -1,11 +1,37 @@
-version: 1.0.3
+version: 1.0.4
 name: 'Drupal: Pull request with a patch from a drupal.org issue'
 description: |
   Opens a GitHub pull request that adds a patch from a drupal.org issue to a Drupal site, applied with composer-patches. Returns the pull request's link, the patch it added (issue, source, file), every candidate it tried and whether it applied, and a summary.
 
-  Give it an issue (its link or number; drupal.org and, for projects whose issues moved there, git.drupalcode.org), one merge request link, or a patch file link. For an issue it tries the newest open merge requests first, then the newest patch files, then closed merge requests, and keeps the first one that applies to the version the site has installed. Steps: it reads composer.json, composer.lock and the patches the site already has from the base branch on GitHub, runs composer install in a temporary folder on the server (the site itself isn't touched), checks each candidate with git apply, then adds the first that applies the way the site will: the patch file is saved in the repository (patches/…), listed in composer.json (or patches.json), and applied with composer-patches, which must succeed. A site without composer-patches gets cweagans/composer-patches 2, which records each patch's checksum in patches.lock.json. Then it commits those files to a new branch (tipeline/drupal-patch-<issue>-<date>) and opens the pull request, with the issue's status and what was tried. The patch is saved as a file, not linked: merge request diffs change whenever someone pushes to them. Nothing is installed: review the patch and merge the pull request, then deploy it, e.g. with "Drupal: Deploy new code to a site, with rollback". It stops without a pull request when the site already has a patch from that issue, when one is already open, or when no candidate applies (the issue then needs a reroll for your version).
+  ## What to give it
 
-  Needs the GitHub plugin (group github) and the Drush plugin (group drush) from the hub, and a GitHub personal access token with Contents and Pull requests (read and write) access to the repository in GITHUB_TOKEN (~/.tipeline/.env). On the server: PHP, Composer, curl and git (a staging or development server is best; it must reach drupal.org and git.drupalcode.org, and composer.json must be at the repository's root). The server comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER and DRUSH_SSH_KEY_PATH; DRUSH_PROJECT_DIR (the Composer project folder on the server) is only read to find the repository when "Repository" is empty. DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env.
+  An issue (its link or number; drupal.org and, for projects whose issues moved there, git.drupalcode.org), one merge request link, or a patch file link. For an issue it tries the newest open merge requests first, then the newest patch files, then closed merge requests, and keeps the first one that applies to the version the site has installed.
+
+  ## Steps
+
+  1. It reads `composer.json`, `composer.lock` and the patches the site already has from the base branch on GitHub.
+  2. It runs `composer install` in a temporary folder on the server (**the site itself isn't touched**) and checks each candidate with `git apply`.
+  3. It adds the first that applies the way the site will: the patch file is saved in the repository (`patches/…`), listed in `composer.json` (or `patches.json`), and applied with composer-patches, which must succeed. A site without composer-patches gets `cweagans/composer-patches` 2, which records each patch's checksum in `patches.lock.json`.
+  4. It commits those files to a new branch (`tipeline/drupal-patch-<issue>-<date>`) and opens the pull request, with the issue's status and what was tried.
+
+  The patch is **saved as a file, not linked**: merge request diffs change whenever someone pushes to them. **Nothing is installed:** review the patch and merge the pull request, then deploy it, e.g. with **Drupal: Deploy new code to a site, with rollback**.
+
+  ## When it stops
+
+  It stops without a pull request when the site already has a patch from that issue, when one is already open, or when no candidate applies (the issue then needs a reroll for your version).
+
+  ## Requirements
+
+  - The **GitHub** plugin (group `github`) and the **Drush** plugin (group `drush`) from the hub.
+  - A GitHub personal access token with **Contents** and **Pull requests** (read and write) access to the repository in `GITHUB_TOKEN` (`~/.tipeline/.env`).
+  - On the server: PHP, Composer, `curl` and `git`. A staging or development server is best; it must reach drupal.org and git.drupalcode.org, and `composer.json` must be at the repository's root.
+
+  The server comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server; only read to find the repository when **Repository** is empty
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
 author: Tipeline
 tags: [drupal, patch, patches, composer-patches, cweagans, issue, drupal.org, merge-request, mr, diff, reroll, hotfix, fix, bug, bugfix, pull-request, pr, github, composer, core, contrib, modules, maintenance]
 

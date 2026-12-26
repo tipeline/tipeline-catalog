@@ -1,12 +1,12 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Stripe: Payments received between two dates'
 description: |
-  Successful Stripe payments between two dates, optionally for one customer. Returns each
-  payment's amount, currency, customer, description, date and link, the total per
-  currency, how many there are, and a summary.
+  Successful Stripe payments between two dates, optionally for one customer. Returns each payment's amount, currency, customer, description, date and link, the total per currency, how many there are, and a summary.
 
-  Needs the Stripe plugin (group stripe) from the hub and a secret key in
-  STRIPE_SECRET_KEY (~/.tipeline/.env); a test key (sk_test_…) shows test payments.
+  ## Requirements
+
+  - The **Stripe** plugin (group `stripe`) from the hub.
+  - A secret key in `STRIPE_SECRET_KEY` (`~/.tipeline/.env`). A test key (`sk_test_…`) shows test payments.
 author: Tipeline
 tags: [stripe, payments, revenue, sales, charges, income, money, transactions]
 

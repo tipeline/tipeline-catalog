@@ -1,13 +1,15 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Telegram: Send a message to a chat'
 description: |
-  Sends a text message from your Telegram bot to a person, group or channel. Returns the
-  message's id and date, and a summary.
+  Sends a text message from your Telegram bot to a person, group or channel. Returns the message's id and date, and a summary.
 
-  Needs the Telegram plugin (group telegram) from the hub and a bot token from @BotFather
-  in TELEGRAM_BOT_TOKEN (~/.tipeline/.env). A person must have pressed Start in the bot
-  before it can message them; their chat id is in TELEGRAM_CHAT_ID if you set one. Other
-  workflows can call it to send notifications.
+  Other workflows can call it to send notifications.
+
+  ## Requirements
+
+  - The **Telegram** plugin (group `telegram`) from the hub.
+  - A bot token from @BotFather in `TELEGRAM_BOT_TOKEN` (`~/.tipeline/.env`).
+  - A person must have **pressed Start in the bot** before it can message them. Their chat id is in `TELEGRAM_CHAT_ID` if you set one.
 author: Tipeline
 tags: [telegram, message, send, notify, notification, alert, bot, chat]
 

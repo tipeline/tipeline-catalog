@@ -1,21 +1,20 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Discord: Ask for approval and get the answer'
 description: |
-  Asks people in a Discord channel to approve or decline something, by reacting ✅ or ❌
-  to the bot's message, and waits for the answer. Returns whether it was approved, who
-  answered and when, and a summary; if nobody answers in time, it returns "timeout". The
-  message is then edited to show the decision.
+  Asks people in a Discord channel to approve or decline something, by reacting ✅ or ❌ to the bot's message, and waits for the answer. Returns whether it was approved, who answered and when, and a summary; if nobody answers in time, it returns "timeout". The message is then edited to show the decision.
 
-  Use it before a risky step (a restore, a deploy, a payment): call it from another
-  workflow and continue only when "approved" is true. "Who can answer" limits the answer to
-  certain people; anyone else's reaction is ignored, and people given by user ID are
-  mentioned (pinged) in the message.
+  ## How to use it
 
-  Needs the Discord plugin (group discord) from the hub and a bot in your server, with its
-  token in DISCORD_BOT_TOKEN (~/.tipeline/.env); the plugin's setup guide shows how. The bot
-  needs View Channels, Send Messages, Read Message History and Add Reactions in the
-  channel. The channel defaults to DISCORD_CHANNEL_ID. It checks the reactions every 10
-  seconds; if both ✅ and ❌ show up in the same check, decline wins.
+  Use it before a risky step (a restore, a deploy, a payment): call it from another workflow and **continue only when `approved` is true**.
+
+  - **Who can answer** limits the answer to certain people; anyone else's reaction is ignored, and people given by user ID are mentioned (pinged) in the message.
+  - It checks the reactions every 10 seconds. If both ✅ and ❌ show up in the same check, **decline wins**.
+
+  ## Requirements
+
+  - The **Discord** plugin (group `discord`) from the hub, and a bot in your server with its token in `DISCORD_BOT_TOKEN` (`~/.tipeline/.env`). The plugin's setup guide shows how.
+  - The bot needs **View Channels**, **Send Messages**, **Read Message History** and **Add Reactions** in the channel.
+  - The channel defaults to `DISCORD_CHANNEL_ID`.
 author: Tipeline
 tags: [discord, approval, approve, confirm, confirmation, decline, ask, wait, human in the loop, reaction, bot]
 

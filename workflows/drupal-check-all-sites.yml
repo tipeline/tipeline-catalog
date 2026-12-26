@@ -1,13 +1,53 @@
-version: 1.7.0
+version: 1.7.1
 name: 'Drupal: Check all sites'
 description: |
   Checks every Drupal site on a list and returns one row per site: ok, warning, critical or unreachable, the problems found, and the figures behind them (Drupal and PHP versions, home page status and speed, certificate days left, security updates needed, errors logged in the last 24 hours, configuration out of sync, administrators to look at, cron, maintenance mode, and broken links with "Check links too"). Also returns the totals and a summary.
 
-  For each site it runs the same checks as the single-site workflows, in one pass: the daily health summary, security updates, errors logged and the admin audit, plus the configuration compared with the code, and with "Check links too" the broken links check. One site that can't be reached doesn't stop the others. Meant to run on a schedule, say every morning: when any site needs a look it raises one alert in Tipeline (Needs you), which closes again on the first run where every site is fine, and it can email the summary too. It only reads; it changes nothing on the sites. "Only read the list" returns the sites without checking them (an app can show them right away), keeping the results of an earlier run passed in "Earlier results"; "Only this site" checks one site of the list (returned in "Checked site" too) and keeps the others' earlier results, without raising or closing the alert.
+  ## What it checks
 
-  The site list is a Google Sheet (or a list typed in "Sites as JSON") with one row per site and these columns: App (groups a site's environments, e.g. Tico Guide; optional), Environment (live, staging, dev, qa, …; optional), Name (optional: empty = the App and Environment, e.g. "Tico Guide (live)", else the address), Production (a checkbox: a production site is never offered as the place to copy a database or files to; empty = ticked when Environment is live, production or prod), Site address, SSH host (with :port when it isn't 22; empty = the site address's host), SSH user, Key file (the private key's path on this computer, e.g. ~/.ssh/id_ed25519), Project folder (the Composer project on the server, the one with vendor/), Repository (the site's GitHub repository, owner/name; optional) and Checks (a checkbox; unticked = don't check the site, it can still be copied to or from). Each row comes back with its app's environments (the complete rows with the same App, itself included) in "environments", and in "copyTargets" the other ones that aren't production (where its database may be copied to), each with its own settings, ready for "Drupal: Copy a live site's database to staging"; "toOptions" lists the copy targets as label and value only, for an app's dropdown. Every row has its own settings: the DRUSH_* site in ~/.tipeline/.env isn't used, so the results can be passed on to the other Drupal workflows as they are (Tipeline hides values read from .env in run history). Every key's passphrase, if it has one, is DRUSH_SSH_PASSPHRASE in .env: keep no secrets in the sheet.
+  For each site it runs the same checks as the single-site workflows, in one pass: the daily health summary, security updates, errors logged and the admin audit, plus the configuration compared with the code, and with **Check links too** the broken links check. One site that can't be reached doesn't stop the others.
 
-  Needs the Drush plugin (group drush) and the Google Sheets plugin (group googlesheets) from the hub, and Drush on each site's server. The sheet comes from "Site list (Google Sheet)" or DRUPAL_SITES_SHEET in .env, and the sign-in from GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (kept in the global variable googleSheetsToken if it exists). The log counts need the Database Logging (dblog) module. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  Meant to run on a schedule, say every morning: when any site needs a look it raises **one alert** in Tipeline (**Needs you**), which closes again on the first run where every site is fine, and it can email the summary too. It only reads; it changes nothing on the sites.
+
+  ## Partial runs
+
+  - **Only read the list** returns the sites without checking them (an app can show them right away), keeping the results of an earlier run passed in **Earlier results**.
+  - **Only this site** checks one site of the list (returned in **Checked site** too) and keeps the others' earlier results, without raising or closing the alert.
+
+  ## The site list
+
+  A Google Sheet (or a list typed in **Sites as JSON**) with one row per site and these columns:
+
+  | Column | What goes in it |
+  |---|---|
+  | App | Groups a site's environments, e.g. Tico Guide. Optional. |
+  | Environment | live, staging, dev, qa, … Optional. |
+  | Name | Optional: empty = the App and Environment, e.g. "Tico Guide (live)", else the address. |
+  | Production | A checkbox: a production site is never offered as the place to copy a database or files to. Empty = ticked when Environment is live, production or prod. |
+  | Site address | |
+  | SSH host | With `:port` when it isn't 22. Empty = the site address's host. |
+  | SSH user | |
+  | Key file | The private key's path on this computer, e.g. `~/.ssh/id_ed25519`. |
+  | Project folder | The Composer project on the server, the one with `vendor/`. |
+  | Repository | The site's GitHub repository, `owner/name`. Optional. |
+  | Checks | A checkbox. Unticked = don't check the site; it can still be copied to or from. |
+
+  Each row comes back with:
+
+  - `environments`: its app's environments (the complete rows with the same App, itself included).
+  - `copyTargets`: the other ones that aren't production (where its database may be copied to), each with its own settings, ready for **Drupal: Copy a live site's database to staging**.
+  - `toOptions`: the copy targets as label and value only, for an app's dropdown.
+
+  Every row has its own settings: the `DRUSH_*` site in `~/.tipeline/.env` isn't used, so the results can be passed on to the other Drupal workflows as they are (Tipeline hides values read from `.env` in run history). Every key's passphrase, if it has one, is `DRUSH_SSH_PASSPHRASE` in `.env`: **keep no secrets in the sheet.**
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) and the **Google Sheets** plugin (group `googlesheets`) from the hub.
+  - Drush on each site's server.
+  - The sheet comes from **Site list (Google Sheet)** or `DRUPAL_SITES_SHEET` in `.env`, and the sign-in from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (kept in the global variable `googleSheetsToken` if it exists).
+  - The log counts need the **Database Logging** (`dblog`) module.
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, sites, links, broken-links, all-sites, multi-site, multisite, fleet, portfolio, agency, overview, dashboard, health, monitoring, uptime, security, updates, advisories, errors, logs, config, drift, admins, audit, ssl, certificate, cron, google-sheets, daily, report, check]
 

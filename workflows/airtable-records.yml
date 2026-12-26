@@ -1,13 +1,14 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Airtable: Records from a table'
 description: |
-  Reads the records of an Airtable table or view, optionally filtered with an Airtable
-  formula. Returns the records as objects keyed by field name, the field names, how many
-  records there are, and a summary.
+  Reads the records of an Airtable table or view, optionally filtered with an Airtable formula. Returns the records as objects keyed by field name, the field names, how many records there are, and a summary.
 
-  Needs the Airtable plugin (group airtable) from the hub and a personal access token
-  with data.records:read in AIRTABLE_TOKEN (~/.tipeline/.env). Other workflows can call it
-  to read a table. Each record has an _id for updating it.
+  Other workflows can call it to read a table. Each record has an `_id` for updating it.
+
+  ## Requirements
+
+  - The **Airtable** plugin (group `airtable`) from the hub.
+  - A personal access token with `data.records:read` in `AIRTABLE_TOKEN` (`~/.tipeline/.env`).
 author: Tipeline
 tags: [airtable, table, records, rows, base, view, data, spreadsheet]
 

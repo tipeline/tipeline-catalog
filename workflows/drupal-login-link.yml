@@ -1,11 +1,29 @@
-version: 1.1.2
+version: 1.1.3
 name: 'Drupal: One-time login link for a user, sent by email'
 description: |
   Makes a one-time login link for the Drupal user with a given email address and emails it to that address, so it never shows up in a chat, a ticket or the run's results. Returns the account's user name and a summary; the link itself stays hidden.
 
-  For support: someone is locked out or lost their password. The link works once and expires after a day (Drupal's default). It only ever goes to the account's own email address. Drush refuses blocked accounts.
+  ## When to use it
 
-  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. For the email, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  For support: someone is locked out or lost their password.
+
+  - The link **works once** and expires after a day (Drupal's default).
+  - It only ever goes to the **account's own email address**.
+  - Drush refuses blocked accounts.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush on the site's server.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  For the email, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, login, log-in, one-time, link, password, reset, locked-out, access, support, user, account, email]
 

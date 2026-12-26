@@ -1,14 +1,15 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Drive: Files in a Google Drive folder'
 description: |
-  Lists the files in a Google Drive folder, newest first, or your most recently changed
-  files anywhere in Drive. Returns each file's name, type, size, last change and link, how
-  many there are, and a summary.
+  Lists the files in a Google Drive folder, newest first, or your most recently changed files anywhere in Drive. Returns each file's name, type, size, last change and link, how many there are, and a summary.
 
-  Needs the Google Drive plugin (group googledrive) from the hub, Google OAuth2
-  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally
-  a global variable "googleDriveToken" (type OAuth Token) so you only sign in once. Subfolders are
-  listed but not opened.
+  Subfolders are listed but not opened.
+
+  ## Requirements
+
+  - The **Google Drive** plugin (group `googledrive`) from the hub.
+  - Google OAuth2 credentials in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (`~/.tipeline/.env`).
+  - Optionally, a global variable `googleDriveToken` (type OAuth Token), so you only sign in once.
 author: Tipeline
 tags: [drive, google-drive, files, folder, documents, recent, google]
 

@@ -1,11 +1,29 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Drupal: Errors logged by a site recently'
 description: |
   Reads a Drupal site's log (dblog, the "Recent log messages" page) for errors logged in the last hour, or whatever window you set, and alerts you when there are any. Returns how many there were, the distinct messages with how often each happened and when last, and a summary.
 
-  Meant to run on a schedule as often as its window, say every hour with the default 60 minutes: when the window has errors it raises an alert in Tipeline (Needs you), critical for Critical, Alert or Emergency entries, and can email the summary too; the first run that finds none closes the alert. Repeated messages are grouped, and log types you name (e.g. cloudflare, php) can be left out. It only reads; it doesn't clear the log.
+  ## When it alerts
 
-  Needs the Drush plugin (group drush) from the hub, Drush on the site's server and the Database Logging module (dblog) turned on. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  Meant to run on a schedule as often as its window, say every hour with the default 60 minutes: when the window has errors it raises an alert in Tipeline (**Needs you**), critical for **Critical**, **Alert** or **Emergency** entries, and can email the summary too. The first run that finds none closes the alert.
+
+  - Repeated messages are grouped.
+  - Log types you name (e.g. `cloudflare`, `php`) can be left out.
+  - It only reads; it doesn't clear the log.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush on the site's server, and the **Database Logging** module (`dblog`) turned on.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, errors, error, log, logs, watchdog, dblog, exceptions, php, monitoring, alert, alerts, notify, recent, uptime, health, hourly]
 

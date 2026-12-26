@@ -1,10 +1,28 @@
 schemaVersion: 4
 name: Drupal Ops
-version: "1.11.0"
+version: "1.11.1"
 description: |
   Every Drupal site you look after on one page: the list opens right away from your Google Sheet with what the latest check found (a clock shows how old it is), and "Check all sites" fills in each site's health, security updates, errors, configuration drift and administrators. Open a site to check it again on its own, run a single check (broken links in its content too), back it up, deploy, copy its database to another of its environments (never into production), restore a backup, open an update pull request or send a login link. Deploys, syncs and restores wait for your approval under Approvals.
 
-  The sites come from a Google Sheet, one row per site (App, Environment, Name (optional: empty = the App and Environment, e.g. Tico Guide (live)), Production (ticked = nothing is ever copied into it), Site address, SSH host, SSH user, Key file, Project folder, Repository, Checks; an app's rows are its environments, and a site's database can be copied to any of the others that isn't production); set DRUPAL_SITES_SHEET in ~/.tipeline/.env to its link, plus GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for the sign-in. Every key's passphrase is DRUSH_SSH_PASSPHRASE. Schedule "Drupal: Check all sites" too (say every morning) to get its alert and email when a site needs a look. Needs the Drush, Google Sheets, Google Drive and GitHub plugins from the hub, and Drush on each site's server.
+  ## The site list
+
+  The sites come from a Google Sheet, one row per site, with these columns:
+
+  - **App** and **Environment**: an app's rows are its environments, and a site's database can be copied to any of the others that isn't production.
+  - **Name**: optional; empty = the App and Environment, e.g. Tico Guide (live).
+  - **Production**: ticked = nothing is ever copied into it.
+  - **Site address**, **SSH host**, **SSH user**, **Key file**, **Project folder**, **Repository** and **Checks**.
+
+  Set `DRUPAL_SITES_SHEET` in `~/.tipeline/.env` to its link, plus `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for the sign-in. Every key's passphrase is `DRUSH_SSH_PASSPHRASE`.
+
+  ## Daily checks
+
+  Schedule **Drupal: Check all sites** too (say every morning) to get its alert and email when a site needs a look.
+
+  ## Requirements
+
+  - The **Drush**, **Google Sheets**, **Google Drive** and **GitHub** plugins from the hub.
+  - Drush on each site's server.
 author: Tipeline
 
 workflows:

@@ -1,12 +1,14 @@
-version: 1.0.0
+version: 1.0.1
 name: 'GitHub: Open issues in a repository'
 description: |
-  Open issues in a GitHub repository, optionally only those with a label or assigned to
-  someone. Returns each issue's number, title, labels, assignees, age and link, how many
-  there are, and a summary.
+  Open issues in a GitHub repository, optionally only those with a label or assigned to someone. Returns each issue's number, title, labels, assignees, age and link, how many there are, and a summary.
 
-  Needs the GitHub plugin (group github) from the hub and a personal access token with
-  Issues (read) access in GITHUB_TOKEN (~/.tipeline/.env). Pull requests are left out.
+  Pull requests are left out.
+
+  ## Requirements
+
+  - The **GitHub** plugin (group `github`) from the hub.
+  - A personal access token with **Issues (read)** access in `GITHUB_TOKEN` (`~/.tipeline/.env`).
 author: Tipeline
 tags: [github, issues, bugs, tickets, backlog, repository, repo, open, tasks]
 

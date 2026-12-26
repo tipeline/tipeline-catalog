@@ -1,11 +1,33 @@
-version: 1.0.3
+version: 1.0.4
 name: 'Drupal: Pull request with the security updates of a site'
 description: |
   Opens a GitHub pull request that updates a Drupal site's composer.lock: by default the packages with security advisories (Drupal core, modules and PHP libraries), or the packages you name, or everything composer.json allows. Returns the pull request's link, the packages it updates (from and to), the advisories it fixes, those left (they need a change in composer.json, such as a new major version), and a summary.
 
-  Steps: it reads composer.json and composer.lock from the base branch on GitHub and checks the lock with composer audit. If there's nothing to update, or a Tipeline update pull request is already open, it stops there. Otherwise it runs composer update --with-all-dependencies --no-install in a temporary folder on the server, so the server's PHP decides what fits but the site itself isn't touched, then commits the new composer.lock to a new branch (tipeline/drupal-updates-<date>) and opens the pull request, which lists every update and advisory. An update that brings a new Composer plugin composer.json's allow-plugins doesn't mention (composer install would refuse it) is opened as a draft with a warning, so you decide about the plugin before merging. Nothing is installed: review and merge the pull request, then deploy it, e.g. with "Drupal: Deploy new code to a site, with rollback", which runs composer install and drush deploy (database updates). Meant to run on a schedule, say every Thursday (drupal.org publishes advisories on Wednesdays).
+  ## Steps
 
-  Needs the GitHub plugin (group github) and the Drush plugin (group drush) from the hub, and a GitHub personal access token with Contents and Pull requests (read and write) access to the repository in GITHUB_TOKEN (~/.tipeline/.env). On the server: PHP and Composer (a staging or development server is best; composer.json and composer.lock must be at the repository's root). The server comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER and DRUSH_SSH_KEY_PATH; DRUSH_PROJECT_DIR (the Composer project folder on the server) is only read to find the repository when "Repository" is empty. DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env.
+  1. It reads `composer.json` and `composer.lock` from the base branch on GitHub and checks the lock with `composer audit`.
+  2. If there's nothing to update, or a Tipeline update pull request is already open, it stops there.
+  3. Otherwise it runs `composer update --with-all-dependencies --no-install` in a temporary folder on the server, so the server's PHP decides what fits but **the site itself isn't touched**.
+  4. It commits the new `composer.lock` to a new branch (`tipeline/drupal-updates-<date>`) and opens the pull request, which lists every update and advisory.
+
+  An update that brings a new Composer plugin that `allow-plugins` in `composer.json` doesn't mention (`composer install` would refuse it) is opened as a **draft** with a warning, so you decide about the plugin before merging.
+
+  **Nothing is installed:** review and merge the pull request, then deploy it, e.g. with **Drupal: Deploy new code to a site, with rollback**, which runs `composer install` and `drush deploy` (database updates).
+
+  Meant to run on a schedule, say every Thursday (drupal.org publishes advisories on Wednesdays).
+
+  ## Requirements
+
+  - The **GitHub** plugin (group `github`) and the **Drush** plugin (group `drush`) from the hub.
+  - A GitHub personal access token with **Contents** and **Pull requests** (read and write) access to the repository in `GITHUB_TOKEN` (`~/.tipeline/.env`).
+  - On the server: PHP and Composer. A staging or development server is best. `composer.json` and `composer.lock` must be at the repository's root.
+
+  The server comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server; only read to find the repository when **Repository** is empty
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
 author: Tipeline
 tags: [drupal, composer, security, updates, update, upgrade, pull-request, pr, github, advisories, sa-core, sa-contrib, vulnerabilities, cve, audit, dependencies, modules, core, patch, maintenance, weekly]
 

@@ -1,13 +1,37 @@
-version: 1.1.0
+version: 1.1.1
 name: 'Drupal: Copy a live site''s database to staging'
 description: |
   Copies a Drupal site's database, and optionally its uploaded files, from the live site to a staging or development copy, after someone approves it. Then it sanitizes the copy (email addresses and passwords) and runs drush deploy, so staging's code applies its updates and config to the live data. Returns where the backup of staging's own database is, what was copied, and a summary.
 
-  Steps: it checks that Drush reaches both sites and, when drush deploy will run, that staging's code has every content type (and other bundle) the live site has content of, since Drupal won't delete a type that has content and the config import would stop half way; then it waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). Then staging's database is backed up to this computer with "before-sync" in its name (no backup, no sync), the live database is dumped and brought over through this computer, and staging's tables are dropped and replaced. If the import fails, staging's own database is put back from the backup. With "Copy the files" on, the live public files folder is packed (without the generated css, js, php and styles folders) and unpacked over staging's, keeping files only staging has unless "Remove files not on the live site" is on; files aren't backed up first. The live site is only read: the dump and the archive are deleted from it once downloaded.
+  ## Steps
 
-  Sanitizing (drush sql:sanitize) is on by default: it replaces every user's email address and password, so the live site's personal data and logins don't stay on staging. Turn it off only for a copy that is as private as the live site. Afterwards: drush deploy (database updates, config import, cache rebuild, deploy hooks), or only a cache rebuild.
+  1. It checks that Drush reaches both sites and, when `drush deploy` will run, that staging's code has every content type (and other bundle) the live site has content of, since Drupal won't delete a type that has content and the config import would stop half way.
+  2. It **waits for approval** (the Approvals page, or the run's Approve button). Rejected or undecided after 24 hours: nothing happens.
+  3. Staging's database is backed up to this computer with `before-sync` in its name. **No backup, no sync.**
+  4. The live database is dumped and brought over through this computer, and staging's tables are dropped and replaced. If the import fails, staging's own database is put back from the backup.
+  5. With **Copy the files** on, the live public files folder is packed (without the generated css, js, php and styles folders) and unpacked over staging's, keeping files only staging has unless **Remove files not on the live site** is on. **Files aren't backed up first.**
+  6. Afterwards: `drush deploy` (database updates, config import, cache rebuild, deploy hooks), or only a cache rebuild.
 
-  Needs the Drush plugin (group drush) from the hub, and Drush and tar on both servers. Run it from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved. The live site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (its address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server). Staging's address, SSH host and project folder are always typed in; its SSH user and key file default to the live site's. DRUSH_SSH_PASSPHRASE, if a key has one, is read from .env for both.
+  The live site is only read: the dump and the archive are deleted from it once downloaded.
+
+  ## Sanitizing
+
+  Sanitizing (`drush sql:sanitize`) is **on by default**: it replaces every user's email address and password, so the live site's personal data and logins don't stay on staging. Turn it off only for a copy that is as private as the live site.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush and `tar` on both servers.
+
+  The live site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: its address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server
+
+  Staging's address, SSH host and project folder are always typed in; its SSH user and key file default to the live site's. `DRUSH_SSH_PASSPHRASE`, if a key has one, is read from `.env` for both.
+
+  Run it from Tipeline (Workflows or an app), not with `tipeline workflow run <file>`: approvals need the run to be saved.
 author: Tipeline
 tags: [drupal, drush, sync, copy, clone, refresh, staging, stage, development, dev, database, files, uploads, sanitize, anonymize, gdpr, production, live, pull, backup, approval]
 
