@@ -1,14 +1,17 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Docs: New document from a Google Docs template'
 description: |
-  Makes a new Google Doc from a template document by filling in its {{ placeholders }},
-  such as a proposal, letter, invoice or contract. Returns the new document's link, which
-  placeholders were filled, any the values didn't cover, and a summary.
+  Makes a new Google Doc from a template document by filling in its {{ placeholders }}, such as a proposal, letter, invoice or contract. Returns the new document's link, which placeholders were filled, any the values didn't cover, and a summary.
 
-  The template is copied and never changed. Write placeholders in it as {{ name }} or
-  {{name}}. Needs the Google Docs plugin (group googledocs) from the hub, Google OAuth2
-  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally a
-  global variable "googleDocsToken" (type OAuth Token) so you only sign in once.
+  ## The template
+
+  The template is copied and **never changed**. Write placeholders in it as `{{ name }}` or `{{name}}`.
+
+  ## Requirements
+
+  - The **Google Docs** plugin (group `googledocs`) from the hub.
+  - Google OAuth2 credentials in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (`~/.tipeline/.env`).
+  - Optionally, a global variable `googleDocsToken` (type OAuth Token), so you only sign in once.
 author: Tipeline
 tags: [docs, google-docs, template, document, proposal, letter, contract, mail-merge, google]
 

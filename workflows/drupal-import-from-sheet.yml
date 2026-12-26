@@ -1,11 +1,32 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Drupal: Import a Google Sheet as content'
 description: |
   Creates and updates Drupal content (nodes) from the rows of a Google Sheet, one row per node, and returns what it did with each row (created, updated, unchanged, skipped or the error), the columns it matched to fields, and a summary. It writes each row's node link and status back into the sheet, so the next run updates the same nodes instead of making new ones.
 
-  You pick the content type and which column goes to which field ("Columns to fields"), or leave that empty and the columns are matched to fields by name or label. A row finds its node by the link the last run wrote, or by "Key column" (an SKU, a code or a title that's already in Drupal), and only the fields that changed are saved, so a run with nothing new saves nothing. "Dry run" (on by default) reads everything and says what it would do without changing the site or the sheet. Text, long text (plain text becomes paragraphs), numbers, yes/no, dates, lists, links, URL alias, author, and references to terms, content, users and media (by name, title or ID; new terms are created when the field allows it) are imported; images, files and paragraphs aren't. Several values in one cell go on separate lines (or, for references, numbers and lists, separated by commas). Empty cells leave a field as it is unless "Empty cells clear the field" is on.
+  ## How it works
 
-  Needs the Drupal plugin (group drupal) 1.1.0 or later and the Google Sheets plugin (group googlesheets) from the hub. On the site: the core JSON:API and HTTP Basic Authentication modules, with JSON:API allowed to create and update (admin/config/services/jsonapi), and an account that can edit the content type (an administrator can also read the field settings; others get field types guessed from an existing node). In ~/.tipeline/.env: DRUPAL_USER and DRUPAL_PASS (the account), DRUPAL_BASE_URL (the site, unless typed in "Site address"), and GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for the Google sign-in (kept in the global variable googleSheetsToken if it exists).
+  - You pick the content type and which column goes to which field (**Columns to fields**), or leave that empty and the columns are matched to fields by name or label.
+  - A row finds its node by the link the last run wrote, or by **Key column** (an SKU, a code or a title that's already in Drupal).
+  - Only the fields that changed are saved, so a run with nothing new saves nothing.
+  - **Dry run** (on by default) reads everything and says what it would do without changing the site or the sheet.
+
+  ## What it imports
+
+  Text, long text (plain text becomes paragraphs), numbers, yes/no, dates, lists, links, URL alias, author, and references to terms, content, users and media (by name, title or ID; new terms are created when the field allows it). **Images, files and paragraphs aren't imported.**
+
+  Several values in one cell go on separate lines (or, for references, numbers and lists, separated by commas). Empty cells leave a field as it is unless **Empty cells clear the field** is on.
+
+  ## Requirements
+
+  - The **Drupal** plugin (group `drupal`) 1.1.0 or later and the **Google Sheets** plugin (group `googlesheets`) from the hub.
+  - On the site: the core **JSON:API** and **HTTP Basic Authentication** modules, with JSON:API allowed to create and update (`admin/config/services/jsonapi`).
+  - An account that can edit the content type. An administrator can also read the field settings; others get field types guessed from an existing node.
+
+  In `~/.tipeline/.env`:
+
+  - `DRUPAL_USER` and `DRUPAL_PASS`: the account
+  - `DRUPAL_BASE_URL`: the site, unless typed in **Site address**
+  - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: for the Google sign-in (kept in the global variable `googleSheetsToken` if it exists)
 author: Tipeline
 tags: [drupal, import, csv, spreadsheet, google-sheets, sheets, nodes, content, bulk, migrate, migration, upsert, sync, create, update, jsonapi, feeds, data-entry]
 

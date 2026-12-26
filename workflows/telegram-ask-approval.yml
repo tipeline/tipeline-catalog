@@ -1,20 +1,18 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Telegram: Ask for approval and get the answer'
 description: |
-  Asks a person or group on Telegram to approve or decline something, with buttons under
-  the message, and waits for the answer. Returns whether it was approved, who answered and
-  when, and a summary; if nobody answers in time, it returns "timeout". The message is
-  then updated to show the decision, without the buttons.
+  Asks a person or group on Telegram to approve or decline something, with buttons under the message, and waits for the answer. Returns whether it was approved, who answered and when, and a summary; if nobody answers in time, it returns "timeout". The message is then updated to show the decision, without the buttons.
 
-  Use it before a risky step (a restore, a deploy, a payment): call it from another
-  workflow and continue only when "approved" is true. "Who can answer" limits the buttons to
-  certain people in a group.
+  ## How to use it
 
-  Needs the Telegram plugin (group telegram) from the hub and a bot token from @BotFather
-  in TELEGRAM_BOT_TOKEN (~/.tipeline/.env). The person must have pressed Start in the bot;
-  their chat id is in TELEGRAM_CHAT_ID if you set one. While it waits, it reads the bot's
-  updates and marks them read, so other messages the bot gets in the meantime are skipped:
-  don't run another workflow that reads the same bot at the same time.
+  Use it before a risky step (a restore, a deploy, a payment): call it from another workflow and **continue only when `approved` is true**. **Who can answer** limits the buttons to certain people in a group.
+
+  While it waits, it reads the bot's updates and marks them read, so other messages the bot gets in the meantime are skipped: **don't run another workflow that reads the same bot at the same time.**
+
+  ## Requirements
+
+  - The **Telegram** plugin (group `telegram`) from the hub, and a bot token from @BotFather in `TELEGRAM_BOT_TOKEN` (`~/.tipeline/.env`).
+  - The person must have **pressed Start in the bot**. Their chat id is in `TELEGRAM_CHAT_ID` if you set one.
 author: Tipeline
 tags: [telegram, approval, approve, confirm, confirmation, decline, ask, wait, human in the loop, button, bot]
 

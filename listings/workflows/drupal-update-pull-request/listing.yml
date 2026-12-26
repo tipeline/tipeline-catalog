@@ -1,0 +1,5 @@
+changelog:
+  - version: 1.0.4
+    date: 2026-12-26
+    notes: >-
+      Clearer description, with sections and formatting. No change to what it does.

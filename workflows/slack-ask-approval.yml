@@ -1,22 +1,20 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Slack: Ask for approval and get the answer'
 description: |
-  Asks people in a Slack channel to approve or decline something, by reacting ✅ or ❌
-  to the bot's message, and waits for the answer. Returns whether it was approved, who
-  answered and when, and a summary; if nobody answers in time, it returns "timeout". The
-  message is then edited to show the decision.
+  Asks people in a Slack channel to approve or decline something, by reacting ✅ or ❌ to the bot's message, and waits for the answer. Returns whether it was approved, who answered and when, and a summary; if nobody answers in time, it returns "timeout". The message is then edited to show the decision.
 
-  Use it before a risky step (a restore, a deploy, a payment): call it from another
-  workflow and continue only when "approved" is true. "Who can answer" limits the answer to
-  certain people; anyone else's reaction is ignored, and people given by member ID are
-  mentioned (notified) in the message.
+  ## How to use it
 
-  Needs the Slack plugin (group slack) from the hub and a Slack app's bot token in
-  SLACK_BOT_TOKEN (~/.tipeline/.env); the plugin's setup guide shows how. The bot needs the
-  chat:write, channels:read, groups:read, reactions:read, reactions:write, users:read and
-  users:read.email scopes, and must be in the channel (/invite @yourbot). The channel
-  defaults to SLACK_CHANNEL. It checks the reactions every 10 seconds; if both ✅ and ❌
-  show up in the same check, decline wins.
+  Use it before a risky step (a restore, a deploy, a payment): call it from another workflow and **continue only when `approved` is true**.
+
+  - **Who can answer** limits the answer to certain people; anyone else's reaction is ignored, and people given by member ID are mentioned (notified) in the message.
+  - It checks the reactions every 10 seconds. If both ✅ and ❌ show up in the same check, **decline wins**.
+
+  ## Requirements
+
+  - The **Slack** plugin (group `slack`) from the hub, and a Slack app's bot token in `SLACK_BOT_TOKEN` (`~/.tipeline/.env`). The plugin's setup guide shows how.
+  - The bot needs the `chat:write`, `channels:read`, `groups:read`, `reactions:read`, `reactions:write`, `users:read` and `users:read.email` scopes, and **must be in the channel** (`/invite @yourbot`).
+  - The channel defaults to `SLACK_CHANNEL`.
 author: Tipeline
 tags: [slack, approval, approve, confirm, confirmation, decline, ask, wait, human in the loop, reaction, bot]
 

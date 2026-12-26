@@ -1,14 +1,15 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Slack: Post a message to a channel'
 description: |
-  Posts a message to a Slack channel or person as your Slack app's bot. To reply in a
-  thread instead, paste the link of the message to reply to in "Reply in thread". Returns
-  the message's link and timestamp, and a summary.
+  Posts a message to a Slack channel or person as your Slack app's bot. To reply in a thread instead, paste the link of the message to reply to in "Reply in thread". Returns the message's link and timestamp, and a summary.
 
-  Needs the Slack plugin (group slack) from the hub and a bot token in SLACK_BOT_TOKEN
-  (~/.tipeline/.env), from a Slack app with the chat:write and channels:read scopes. Invite
-  the bot to the channel first (/invite @yourbot). Other workflows can call it to send
-  notifications.
+  Other workflows can call it to send notifications.
+
+  ## Requirements
+
+  - The **Slack** plugin (group `slack`) from the hub.
+  - A bot token in `SLACK_BOT_TOKEN` (`~/.tipeline/.env`), from a Slack app with the `chat:write` and `channels:read` scopes.
+  - **Invite the bot to the channel first** (`/invite @yourbot`).
 author: Tipeline
 tags: [slack, message, post, notify, notification, alert, chat, channel, send]
 

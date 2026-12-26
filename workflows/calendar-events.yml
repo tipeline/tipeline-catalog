@@ -1,14 +1,15 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Calendar: Events between two dates in Google Calendar'
 description: |
-  Events in your Google Calendar between two dates, such as today, this week or a given
-  month. Returns each event's title, start, end, location and Meet link, how many there
-  are, and a summary of the busiest days.
+  Events in your Google Calendar between two dates, such as today, this week or a given month. Returns each event's title, start, end, location and Meet link, how many there are, and a summary of the busiest days.
 
-  Needs the Google Calendar plugin (group googlecalendar) from the hub, Google OAuth2
-  credentials in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (~/.tipeline/.env), and optionally
-  a global variable "googleCalendarToken" (type OAuth Token) so you only sign in once. Events you
-  declined are left out.
+  Events you declined are left out.
+
+  ## Requirements
+
+  - The **Google Calendar** plugin (group `googlecalendar`) from the hub.
+  - Google OAuth2 credentials in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (`~/.tipeline/.env`).
+  - Optionally, a global variable `googleCalendarToken` (type OAuth Token), so you only sign in once.
 author: Tipeline
 tags: [calendar, events, meetings, agenda, schedule, appointments, google]
 

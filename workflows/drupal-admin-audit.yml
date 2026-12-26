@@ -1,11 +1,34 @@
-version: 1.0.0
+version: 1.0.1
 name: 'Drupal: Administrator accounts of a site'
 description: |
   Lists the accounts that can administer a Drupal site: user 1, everyone with an administrator role, and everyone with a role that has a powerful permission (administer users, permissions, modules, themes, site configuration or software updates). Returns each account with its roles, status, created and last login dates, what needs a look, and a summary.
 
-  It flags accounts that are new (created in the last week, or the days you set), not on your list of expected administrators, active but unused for a long time (90 days by default), or that have never logged in. Blocked accounts are listed but not flagged. Meant to run on a schedule, say every Monday: when something needs a look it raises an alert in Tipeline (Needs you) and can email the summary; a run with nothing to flag closes the alert. Naming the expected administrators is what catches someone being given an admin role, since that changes no dates. It only reads; it doesn't block or change any account.
+  ## What it flags
 
-  Needs the Drush plugin (group drush) from the hub and Drush on the site's server. The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the summary, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  - Accounts that are **new** (created in the last week, or the days you set).
+  - Accounts **not on your list of expected administrators**.
+  - Accounts that are active but **unused for a long time** (90 days by default).
+  - Accounts that have **never logged in**.
+
+  Blocked accounts are listed but not flagged. Naming the expected administrators is what catches someone being given an admin role, since that changes no dates.
+
+  ## When it alerts
+
+  Meant to run on a schedule, say every Monday: when something needs a look it raises an alert in Tipeline (**Needs you**) and can email the summary; a run with nothing to flag closes the alert. It only reads; it doesn't block or change any account.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Drush on the site's server.
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address, e.g. `https://example.com`
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server, the one with `vendor/`
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  To email the summary, also `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, users, accounts, administrators, admins, admin, roles, permissions, security, audit, review, access, inactive, stale, superuser, uid-1, weekly, alert]
 

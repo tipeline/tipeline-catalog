@@ -1,14 +1,15 @@
-version: 1.0.1
+version: 1.0.2
 name: 'Excel: Rows from an Excel workbook'
 description: |
-  Reads the rows of one sheet of an Excel workbook in OneDrive or SharePoint, using its
-  first row as column names. Returns the rows as records, the column names, how many rows
-  there are, and a summary. Other workflows can call it to read a workbook.
+  Reads the rows of one sheet of an Excel workbook in OneDrive or SharePoint, using its first row as column names. Returns the rows as records, the column names, how many rows there are, and a summary. Other workflows can call it to read a workbook.
 
-  Needs the Excel plugin (group excel) from the hub, a Microsoft app registration in
-  MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET (~/.tipeline/.env), and optionally a global
-  variable "excelToken" (type OAuth Token) so you only sign in once. Each row has a _row
-  field with its row number in the sheet.
+  Each row has a `_row` field with its row number in the sheet.
+
+  ## Requirements
+
+  - The **Excel** plugin (group `excel`) from the hub.
+  - A Microsoft app registration in `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (`~/.tipeline/.env`).
+  - Optionally, a global variable `excelToken` (type OAuth Token), so you only sign in once.
 author: Tipeline
 tags: [excel, spreadsheet, workbook, xlsx, rows, table, data, microsoft, onedrive, office-365]
 
