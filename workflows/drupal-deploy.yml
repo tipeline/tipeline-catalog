@@ -1,13 +1,49 @@
-version: 1.1.2
+version: 1.1.3
 name: 'Drupal: Deploy new code to a site, with rollback'
 description: |
-  Deploys the latest code of a Drupal site's Git branch to its server: backup, maintenance mode, git pull, composer install, drush deploy, checks, and back out of maintenance mode. If anything fails it rolls back on its own: the previous code, packages and database come back. Returns what was deployed (commits, from and to), where the backup is, whether it rolled back, and a summary.
+  Deploys the latest code of a Drupal site's Git branch to its server: backup, maintenance mode, `git pull`, `composer install`, `drush deploy`, checks, and back out of maintenance mode. If anything fails it rolls back on its own: the previous code, packages and database come back. Returns what was deployed (commits, from and to), where the backup is, whether it rolled back, and a summary.
 
-  Steps: it reads what the server has checked out and fetches the branch, then lists the new commits and waits for approval (Approvals page, or the run's Approve button; rejected or undecided after 24 hours, nothing happens). After approval: a database backup is saved to this computer with "before-deploy" in its name (no backup, no deploy), the site goes into maintenance mode, the code is fast-forwarded to the approved commit (git merge --ff-only, never a merge or a rebase), composer install runs when composer.json or composer.lock changed (or the commits touch a folder Composer installs into, such as web/modules/contrib), then drush deploy (database updates, config import, cache rebuild, deploy hooks). It checks that Drupal still starts, turns maintenance mode off and loads the pages to check. A page that worked before the deploy and fails after it, or any failed step, rolls back: the code goes back to the previous commit, composer install runs again, the database is restored from the backup, caches are rebuilt. Rolled back or not, a failed deploy raises an alert in Tipeline (Needs you) and the run ends as failed; the next good deploy closes the alert.
+  ## Steps
 
-  It won't deploy when the server's copy has uncommitted changes to tracked files, has commits that aren't on the branch, or isn't on the branch you name: fix those on the server first. Run it from Tipeline (Workflows or an app), not with "tipeline workflow run <file>": approvals need the run to be saved.
+  1. It reads what the server has checked out, fetches the branch, lists the new commits and **waits for approval** (the Approvals page, or the run's Approve button). Rejected or undecided after 24 hours: nothing happens.
+  2. A database backup is saved to this computer with `before-deploy` in its name. **No backup, no deploy.**
+  3. The site goes into maintenance mode.
+  4. The code is fast-forwarded to the approved commit (`git merge --ff-only`, never a merge or a rebase).
+  5. `composer install` runs when `composer.json` or `composer.lock` changed, or when the commits touch a folder Composer installs into, such as `web/modules/contrib`.
+  6. `drush deploy` runs: database updates, config import, cache rebuild, deploy hooks.
+  7. It checks that Drupal still starts, turns maintenance mode off and loads the pages to check.
 
-  Needs the Drush plugin (group drush) from the hub, and Git, Composer and Drush on the site's server; the server must be able to fetch from the remote (a deploy key, for a private repository). The site comes from the inputs below or, when they're empty, from ~/.tipeline/.env: DRUSH_SITE_URI (the site's address, e.g. https://example.com), DRUSH_SSH_HOST, DRUSH_SSH_USER, DRUSH_SSH_KEY_PATH and DRUSH_PROJECT_DIR (the Composer project folder on the server: the Git checkout, the one with vendor/). DRUSH_SSH_PASSPHRASE, if the key has one, is always read from .env. To email the result, also SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS and SMTP_FROM.
+  ## Rollback
+
+  A page that worked before the deploy and fails after it, or any failed step, **rolls back**: the code goes back to the previous commit, `composer install` runs again, the database is restored from the backup, and caches are rebuilt.
+
+  Rolled back or not, a failed deploy raises an alert in Tipeline (**Needs you**) and the run ends as failed; the next good deploy closes the alert.
+
+  ## When it won't deploy
+
+  - The server's copy has uncommitted changes to tracked files.
+  - It has commits that aren't on the branch.
+  - It isn't on the branch you name.
+
+  Fix those on the server first. Run it from Tipeline (Workflows or an app), not with `tipeline workflow run <file>`: approvals need the run to be saved.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub.
+  - Git, Composer and Drush on the site's server, and the server must be able to fetch from the remote (a deploy key, for a private repository).
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  | Variable | What it is |
+  |---|---|
+  | `DRUSH_SITE_URI` | The site's address, e.g. `https://example.com` |
+  | `DRUSH_SSH_HOST` | The server to connect to |
+  | `DRUSH_SSH_USER` | The SSH user |
+  | `DRUSH_SSH_KEY_PATH` | The SSH key on this computer |
+  | `DRUSH_PROJECT_DIR` | The Composer project folder on the server: the Git checkout, the one with `vendor/` |
+  | `DRUSH_SSH_PASSPHRASE` | The key's passphrase, if it has one; always read from `.env` |
+
+  To email the result, also set `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
 author: Tipeline
 tags: [drupal, drush, deploy, deployment, release, ship, publish, update, upgrade, git, pull, composer, install, drush-deploy, updatedb, config-import, maintenance, rollback, roll-back, backup, smoke-test, approval, production, ci-cd]
 
