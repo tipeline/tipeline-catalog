@@ -60,6 +60,18 @@ export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun
     if (!dryRun) fs.rmSync(target, { recursive: true, force: true });
   };
 
+  // An item's page data, and the screenshots and guide images it shows.
+  const writePage = (record, item) => {
+    for (const image of [...record.screenshots, ...(record.guide?.images ?? [])]) {
+      copy(path.join(listingDir(item.type, item.identifier, root), image.file), path.join(hubDir, 'public', image.src));
+    }
+    if (!dryRun) {
+      const out = path.join(hubDir, 'generated', 'items', `${itemKey(item)}.json`);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, `${JSON.stringify(record, null, 2)}\n`);
+    }
+  };
+
   for (const item of catalog.items) {
     if (only.length && !only.includes(item.identifier)) continue;
     const index = hubItems.findIndex((i) => i.type === item.type && i.identifier === item.identifier);
@@ -71,12 +83,16 @@ export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun
       report.older.push(`${label} (the hub has ${current.version})`);
       continue;
     }
+    const record = records.find((r) => r.type === item.type && r.identifier === item.identifier);
     if (order === 0 && current.checksum !== item.checksum) {
+      // The released file stays (a new one needs a new version, and its signature covers the
+      // old file), but the page is refreshed like any other: a guide or listing edit doesn't
+      // need a release. The difference is often only file dates inside the zip.
       report.notBumped.push(`${label}`);
+      writePage({ ...record, checksum: current.checksum, updatedAt: current.updatedAt ?? record.updatedAt }, item);
       continue;
     }
 
-    const record = records.find((r) => r.type === item.type && r.identifier === item.identifier);
     // updatedAt means "this version reached the hub". The packed stamp can be
     // older: pack keeps it from the first local pack of that version, which may
     // be weeks before the release (it then sorted below "New and updated").
@@ -94,14 +110,7 @@ export function publishToHub({ catalog, records, dist, hubDir, only = [], dryRun
     copy(path.join(dist, item.file), path.join(hubDir, 'public', item.file));
     if (current?.file && current.file !== item.file) remove(path.join(hubDir, 'public', current.file));
     if (item.image) copy(path.join(dist, item.image), path.join(hubDir, 'public', item.image));
-    for (const image of [...record.screenshots, ...(record.guide?.images ?? [])]) {
-      copy(path.join(listingDir(item.type, item.identifier, root), image.file), path.join(hubDir, 'public', image.src));
-    }
-    if (!dryRun) {
-      const out = path.join(hubDir, 'generated', 'items', `${itemKey(item)}.json`);
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, `${JSON.stringify(record, null, 2)}\n`);
-    }
+    writePage(record, item);
   }
 
   const known = new Set(catalog.items.map(itemKey));
@@ -177,7 +186,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     section('Added', report.added);
     section('Updated', report.updated);
     section('Same version, page details refreshed', report.refreshed);
-    section('Changed but same version — the hub keeps the old file; bump their version', report.notBumped);
+    section('Changed but same version — the hub keeps the old file (page refreshed); bump their version for a new file', report.notBumped);
     section('Older than the hub — skipped', report.older);
     section('New version without changelog notes — add them in listings/', report.noNotes);
     section('Removed — not in this repo or not in hub-release.json', report.removed);
