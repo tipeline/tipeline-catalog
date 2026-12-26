@@ -26,7 +26,7 @@ import {
   readYaml,
   readJson,
   loadPlugin,
-  firstParagraph,
+  loadUtils,
   imageFor,
   PLUGIN_EXCLUDES,
 } from './lib.mjs';
@@ -67,6 +67,13 @@ export async function pack(outDir) {
     const before = previousOf(type, identifier);
     return before && before.version === version && before.updatedAt ? before.updatedAt : now;
   };
+
+  // Descriptions are Markdown; lists and the assistant get the first paragraph as plain text,
+  // made the way Desktop makes it (@tipeline/utils descriptionSummary).
+  const utils = await loadUtils();
+  if (!utils?.descriptionSummary) {
+    throw new Error('@tipeline/utils is not built: run npm run build in the tipeline repo, or set TIPELINE_REPO.');
+  }
 
   const featured = featuredPositions(readFeatured());
   const items = [];
@@ -109,7 +116,7 @@ export async function pack(outDir) {
       type,
       identifier,
       name: doc.name,
-      description: firstParagraph(doc.description),
+      description: utils.descriptionSummary(doc.description),
       author: doc.author,
       version: doc.version,
       updatedAt: stamp(type, identifier, doc.version),

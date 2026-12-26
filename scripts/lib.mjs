@@ -81,15 +81,6 @@ export async function loadSchemas() {
   return await import(pathToFileURL(entry).href);
 }
 
-/** The first paragraph of a description: what lists and the assistant show. */
-export function firstParagraph(text) {
-  return String(text ?? '')
-    .trim()
-    .split(/\n\s*\n/)[0]
-    .replace(/\s*\n\s*/g, ' ')
-    .trim();
-}
-
 /** An optional image next to an item: plugins/<id>/image.png, workflows/<id>.png, apps/<id>.png. */
 export function imageFor(type, idOrDir) {
   const candidates =
