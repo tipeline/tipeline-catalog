@@ -1,0 +1,1540 @@
+version: 1.0.8
+name: 'Drupal: AI-written draft pages from topics and keywords'
+description: |
+  Has an AI model write new Drupal pages (nodes) from a topic and its keywords, typed in or listed in a Google Sheet, and saves each one to the site as an unpublished draft for an editor to review, finish and publish. Returns the pages it made (title, link, edit link, words, what to check) and a summary.
+
+  ## How it works
+
+  1. It checks the site: the content type, its text field, summary, Metatag field and tags vocabulary, the author, the language and the text format.
+  2. For each topic the model **plans** the page: title, introduction, sections and the points each covers, and the summary, meta description, meta title and tags if you ask for them (**Also write**).
+  3. It **writes** the introduction, then each section on its own with the introduction's text, so long pages stay on plan and don't repeat themselves.
+  4. With **Check the facts** on (the default), one more request per page lists claims that look wrong, contradict another part of the page or need checking. The text isn't changed: the claims go to the editor.
+  5. It **saves** each page unpublished, in the Draft state when the content type uses content moderation, as a new revision by **Author**, with the claims to check in the revision log.
+
+  The model states settled, well-known facts and those in **Facts and notes** (or the sheet's Notes). Where a page needs a figure, price, date or name that may be unknown or out of date, it writes `[FACT NEEDED: …]`, and the run counts them per page. Text is plain HTML: paragraphs, lists, subheadings, bold and italics; no links or images. Tags are picked only from the terms the tags field's vocabulary already has, and only when they clearly fit.
+
+  **Pages are never published.** Search engines treat mass-produced, unreviewed AI text as spam: read, check and finish every page before publishing it. Tipeline doesn't fix the page from the claims it lists; the editor does.
+
+  With **Save to the site** off, the pages come back in **Pages** and nothing is saved or written to the sheet: a preview.
+
+  ## With a Google Sheet
+
+  Leave **Topic** empty and give **Topics sheet** and **Tab**. One topic per row:
+
+  | Column | |
+  |---|---|
+  | Topic | Required. A page subject, not one or two words. |
+  | Keywords, Notes | Optional. What the page should cover, and facts it can use. |
+  | Content type | Optional. Wins over the **Content type** input. |
+  | Site | Optional. Keeps a row to one site's runs. |
+
+  Rows with an empty **Status** (or `ready`) are written from the top, up to **Most topics per run**; the rest wait for the next run. The workflow adds the columns Status, Title, Page, Edit, Words, Message and Updated when the tab lacks them, and fills them in (`drafted` or `error`). **Message** lists the claims to check, one per line. To write a topic again, clear its Status. An empty tab gets the columns and nothing else, so you can fill it in.
+
+  ## Requirements
+
+  - The **Drush** plugin (group `drush`) from the hub, and the **Google Sheets** plugin (group `googlesheets`) when a sheet is used.
+  - Drush on the site's server (Drupal 10 or 11; Metatag 2 for meta titles and descriptions).
+
+  The site comes from the inputs below or, when they're empty, from `~/.tipeline/.env`:
+
+  - `DRUSH_SITE_URI`: the site's address
+  - `DRUSH_SSH_HOST`, `DRUSH_SSH_USER` and `DRUSH_SSH_KEY_PATH`
+  - `DRUSH_PROJECT_DIR`: the Composer project folder on the server
+  - `DRUSH_SSH_PASSPHRASE`, if the key has one: always read from `.env`
+
+  The model's API key is the **AI API key** variable, kept secret: type it in, or set the variable to read any `~/.tipeline/.env` value (such as `DEEPSEEK_API_KEY`), a global variable or a vault secret. **Topics, keywords and notes go to that provider.** `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for the Google sign-in (kept in the global variable `googleSheetsToken` if it exists).
+author: Tipeline
+tags: [drupal, drush, ai, llm, content, writing, writer, generate, generator, article, articles, blog, blog-post, post, page, draft, drafts, seo, keywords, outline, topics, content-creation, bulk, google-sheets, sheets, openai, anthropic, claude, deepseek]
+
+pipeline:
+  variables:
+    # Inputs
+    - type: string
+      name: topic
+      label: Topic
+      description: The page's subject, written as you'd describe the page, e.g. "Best time of year to visit Monteverde" or "Why Messi is called the GOAT", not one or two words (the model writes about what's literally there). Leave empty to take the topics from "Topics sheet".
+      value: ''
+      visibility: public
+    - type: string
+      name: keywords
+      label: Keywords
+      description: Search terms the page should rank for, comma separated, e.g. monteverde weather, cloud forest dry season. Used with "Topic".
+      value: ''
+      visibility: public
+    - type: string
+      name: notes
+      label: Facts and notes
+      description: Facts the page must use and points it must cover (prices, opening hours, your own experience). The model doesn't invent facts; without them it marks the gaps [FACT NEEDED]. Used with "Topic".
+      value: ''
+      visibility: public
+    - type: string
+      name: spreadsheet
+      label: Topics sheet
+      description: 'A Google Sheet with one topic per row (its link or ID), used when "Topic" is empty. Row 1 holds the column names: Topic (required: one page subject per row, as for "Topic"), then optionally Keywords, Notes, Content type (overrides "Content type" for that row) and Site; the workflow adds the ones it fills in.'
+      value: ''
+      visibility: public
+    - type: string
+      name: tab
+      label: Tab
+      description: The tab with the topics, made if the sheet doesn't have it.
+      value: Topics
+      visibility: public
+    - type: string
+      name: contentType
+      label: Content type
+      description: The content type to make, by machine name or name, e.g. article. A sheet row's Content type wins.
+      value: article
+      visibility: public
+    - type: string
+      name: fields
+      label: Also write
+      description: 'Any of summary, meta description, meta title, tags, comma separated. Tags need "Tags field". Empty = only the title and text.'
+      value: summary, meta description
+      visibility: public
+    - type: string
+      name: tagsField
+      label: Tags field
+      description: The taxonomy field tags go in, by machine name, e.g. field_tags. The model only picks terms that field's vocabulary already has. Empty = no tags.
+      value: ''
+      visibility: public
+    - type: number
+      name: words
+      label: Length in words
+      description: About how long each page is (300–3000). The model splits it between an introduction and 3 to 8 sections.
+      value: 800
+      visibility: public
+    - type: string
+      name: guidance
+      label: Writing guidance
+      description: Who the pages are for and how they should sound, e.g. "For first-time visitors; friendly, practical, short paragraphs; British English". Applies to every topic.
+      value: ''
+      visibility: public
+    - type: string
+      name: language
+      label: Language
+      description: A language code, e.g. es, to write and save the pages in that language. Empty = the site's default language.
+      value: ''
+      visibility: public
+    - type: string
+      name: author
+      label: Author
+      description: The Drupal user the pages are saved as, by user name or email. Empty = user 1 (the site's first administrator).
+      value: ''
+      visibility: public
+    - type: string
+      name: textField
+      label: Text field
+      description: The field the page's text goes in, by machine name. Empty = body.
+      value: body
+      visibility: public
+    - type: string
+      name: textFormat
+      label: Text format
+      description: The text format the text is saved with, by machine name, e.g. basic_html. Empty = basic_html, else full_html, else the first one the site has.
+      value: ''
+      visibility: public
+    - type: number
+      name: maxTopics
+      label: Most topics per run
+      description: How many sheet topics to write in one run (1–20). The rest come up in the next runs.
+      value: 3
+      visibility: public
+    - type: boolean
+      name: review
+      label: Check the facts
+      description: On = one more request per page asks the model to list claims that look wrong, contradict another part of the page or need checking; they go in the page's Message, the run's "Pages" and the revision log. The text isn't changed. Off = no check (one request fewer per page).
+      value: true
+      visibility: public
+    - type: boolean
+      name: save
+      label: Save to the site
+      description: On = save each page as an unpublished draft. Off = only write them and return them in "Pages" (the sheet isn't changed), to try the settings first.
+      value: true
+      visibility: public
+    - type: string
+      name: aiProvider
+      label: AI provider
+      description: anthropic, openai or deepseek, the one "AI API key" is for.
+      value: anthropic
+      visibility: public
+    - type: string
+      name: aiApiKey
+      label: AI API key
+      description: The API key for "AI provider". Type it in, or set this variable to read it from a ~/.tipeline/.env value (e.g. DEEPSEEK_API_KEY), a global variable or a vault secret. Hidden in run output and history.
+      value: ''
+      secret: true
+      required: true
+      visibility: public
+    - type: string
+      name: aiModel
+      label: AI model
+      description: The model, e.g. claude-sonnet-5-5 or gpt-4o. Empty = claude-sonnet-5-5, gpt-4o or deepseek-chat, by provider.
+      value: ''
+      visibility: public
+    - type: string
+      name: siteUrl
+      label: Site address
+      description: The site's address, e.g. https://example.com. Empty = DRUSH_SITE_URI from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshHost
+      label: SSH host
+      description: The server to connect to, e.g. example.com or 203.0.113.10, with :port when it isn't 22 (example.com:2222). Empty = DRUSH_SSH_HOST from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshUser
+      label: SSH user
+      description: The user to sign in as on the server. Empty = DRUSH_SSH_USER from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+    - type: string
+      name: sshKeyPath
+      label: SSH key file
+      description: Path of the private key on this computer, e.g. ~/.ssh/id_ed25519. Empty = DRUSH_SSH_KEY_PATH from ~/.tipeline/.env. Its passphrase, if any, is always DRUSH_SSH_PASSPHRASE.
+      value: ''
+      visibility: public
+    - type: string
+      name: projectDir
+      label: Project folder on the server
+      description: The site's Composer project folder (the one with vendor/), e.g. /var/www/example. Empty = DRUSH_PROJECT_DIR from ~/.tipeline/.env.
+      value: ''
+      visibility: public
+
+    # Outputs
+    - type: string
+      name: summary
+      label: Summary
+      description: How many pages were written and saved, with links and what to check, in a few lines of Markdown.
+      value: ''
+      visibility: public
+      output: true
+    - type: object
+      name: counts
+      label: Counts
+      description: 'topics (asked for), written, saved, failed, factsNeeded (gaps marked [FACT NEEDED] in all pages), checks (claims to check in all pages), more (sheet topics left for later runs).'
+      value: {}
+      visibility: public
+      output: true
+    - type: array
+      name: pages
+      label: Pages
+      description: 'One item per topic: topic, status (drafted, written when not saved, or error), message, checks (claims to check, from "Check the facts"), nid, title, page, edit, words, factsNeeded, summary, metaTitle, metaDescription, tags, body (the HTML), row (in the sheet).'
+      value: []
+      visibility: public
+      output: true
+
+    # Working data
+    - { type: object, name: site, value: {}, visibility: private }
+    - { type: oauthToken, name: googleToken, visibility: private }
+    - { type: object, name: info, value: {}, visibility: private }
+    - { type: object, name: sheet, value: {}, visibility: private }
+    - { type: array, name: grid, value: [], visibility: private }
+    - { type: object, name: queue, value: {}, visibility: private }
+    - { type: sshConnection, name: connection, visibility: private }
+    - { type: object, name: infoRun, value: {}, visibility: private }
+    - { type: object, name: planning, value: {}, visibility: private }
+    - { type: object, name: job, value: {}, visibility: private }
+    - { type: string, name: reply, value: '', visibility: private }
+    - { type: array, name: outlines, value: [], visibility: private }
+    - { type: object, name: writing, value: {}, visibility: private }
+    - { type: object, name: sectionJobs, value: {}, visibility: private }
+    - { type: array, name: parts, value: [], visibility: private }
+    - { type: object, name: assembled, value: {}, visibility: private }
+    - { type: array, name: reviews, value: [], visibility: private }
+    - { type: object, name: ready, value: {}, visibility: private }
+    - { type: object, name: createRun, value: {}, visibility: private }
+    - { type: array, name: created, value: [], visibility: private }
+    - { type: object, name: result, value: {}, visibility: private }
+
+  actions:
+    # The same site inputs as every Drupal workflow: what's typed in wins, else
+    # ~/.tipeline/.env. Also checks the other inputs and holds the two PHP blocks.
+    - group: script
+      name: runScript
+      label: Work out what to write
+      params:
+        code: |
+          const pick = (input, env) => String(input ?? '').trim() || String(env ?? '').trim();
+          const missing = (label, env) => new Error('Set "' + label + '", or ' + env + ' in ~/.tipeline/.env.');
+          const isOn = (v) => v === true || String(v).trim().toLowerCase() === 'true';
+          const list = (v) => String(v ?? '').split(/[,\n]/).map((t) => t.trim()).filter(Boolean);
+          // ssh.connect doesn't expand "~" in the key file's path, so it's made absolute here.
+          const homeDir = String(env.home || env.userProfile || '').replace(/[\\/]+$/, '');
+          const expandHome = (p) => (homeDir && (p === '~' || /^~[\\/]/.test(p)) ? homeDir + p.slice(1) : p);
+
+          const url = pick(input.siteUrl, env.siteUrl).replace(/\/+$/, '');
+          if (!url) throw missing('Site address', 'DRUSH_SITE_URI');
+          if (!/^https?:\/\/[^\s]+$/i.test(url)) throw new Error('The site address must start with https:// or http:// and have no spaces, e.g. https://example.com, not ' + url + '.');
+          const host = url.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '').toLowerCase();
+
+          // "host:port" picks a port other than 22 (IPv6 addresses go in brackets: [2001:db8::1]:2222).
+          const hostText = pick(input.sshHost, env.sshHost);
+          if (!hostText) throw missing('SSH host', 'DRUSH_SSH_HOST');
+          const withPort = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(hostText);
+          const sshHost = withPort && (hostText.startsWith('[') || !withPort[1].includes(':')) ? withPort[1] : hostText.replace(/^\[(.*)\]$/, '$1');
+          const sshPort = withPort && sshHost === withPort[1] ? Number(withPort[2]) : 22;
+          const sshUser = pick(input.sshUser, env.sshUser);
+          if (!sshUser) throw missing('SSH user', 'DRUSH_SSH_USER');
+          const projectDir = pick(input.projectDir, env.projectDir);
+          if (!projectDir) throw missing('Project folder on the server', 'DRUSH_PROJECT_DIR');
+
+          const topic = String(input.topic ?? '').trim();
+          const spreadsheet = String(input.spreadsheet ?? '').trim();
+          if (!topic && !spreadsheet) throw new Error('Type a "Topic", or give a "Topics sheet" with one topic per row.');
+
+          // "meta description" → metaDescription, and so on.
+          const FIELDS = { summary: 'summary', summaries: 'summary', metadescription: 'metaDescription', description: 'metaDescription', metatitle: 'metaTitle', tags: 'tags', tag: 'tags' };
+          const fields = [];
+          for (const f of list(input.fields)) {
+            const key = FIELDS[f.toLowerCase().replace(/[^a-z]/g, '')];
+            if (!key) throw new Error('"Also write" has "' + f + '": use summary, meta description, meta title or tags.');
+            if (!fields.includes(key)) fields.push(key);
+          }
+          const tagsField = String(input.tagsField ?? '').trim();
+          if (fields.includes('tags') && !tagsField) throw new Error('Tags need "Tags field": the taxonomy field they go in, e.g. field_tags.');
+          if (tagsField && !/^[a-z0-9_]+$/.test(tagsField)) throw new Error('"Tags field" is a machine name such as field_tags, not "' + tagsField + '".');
+          const textField = String(input.textField ?? '').trim() || 'body';
+          if (!/^[a-z0-9_]+$/.test(textField)) throw new Error('"Text field" is a machine name such as body, not "' + textField + '".');
+          const textFormat = String(input.textFormat ?? '').trim();
+          if (textFormat && !/^[a-z0-9_]+$/.test(textFormat)) throw new Error('"Text format" is a machine name such as basic_html, not "' + textFormat + '".');
+          const language = String(input.language ?? '').trim();
+          if (language && !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/.test(language)) throw new Error('"Language" is a language code such as es or pt-br, not "' + language + '".');
+          const contentType = String(input.contentType ?? '').trim();
+          if (!contentType) throw new Error('Say which "Content type" to make, e.g. article.');
+
+          const words = Math.round(Number(input.words));
+          if (!(words >= 300 && words <= 3000)) throw new Error('"Length in words" must be between 300 and 3000, not ' + input.words + '.');
+          const maxTopics = Math.round(Number(input.maxTopics));
+          if (!(maxTopics >= 1 && maxTopics <= 20)) throw new Error('"Most topics per run" must be between 1 and 20, not ' + input.maxTopics + '.');
+
+          const provider = String(input.aiProvider ?? '').trim().toLowerCase() || 'anthropic';
+          const MODELS = { anthropic: 'claude-sonnet-5-5', openai: 'gpt-4o', deepseek: 'deepseek-chat' };
+          if (!MODELS[provider]) throw new Error('"AI provider" is anthropic, openai or deepseek, not "' + input.aiProvider + '".');
+          if (!hasApiKey) throw new Error('Set "AI API key": the API key for ' + provider + ', typed in or read from a ~/.tipeline/.env value, a global variable or a vault secret.');
+          // Anthropic keys start with sk-ant-, OpenAI and DeepSeek keys with sk-: a key for another
+          // service fails every request, so it's caught here (only its kind reaches this script).
+          const NAMES = { anthropic: 'Anthropic', openai: 'OpenAI', deepseek: 'DeepSeek' };
+          if (provider === 'anthropic' && keyKind === 'other') throw new Error('"AI API key" isn\'t an Anthropic key (those start with sk-ant-): set "AI provider" to the service it belongs to, deepseek or openai.');
+          if (provider !== 'anthropic' && keyKind === 'anthropic') throw new Error('"AI API key" is an Anthropic key (sk-ant-…), not a ' + NAMES[provider] + ' one: set "AI provider" to anthropic, or use a ' + NAMES[provider] + ' key.');
+
+          // The lengths a value must have, in characters, and the field's name in messages.
+          const LIMITS = { summary: [120, 300], metaDescription: [70, 160], metaTitle: [30, 60] };
+          const LABELS = { summary: 'Summary', metaDescription: 'Meta description', metaTitle: 'Meta title', tags: 'Tags' };
+
+          // Runs inside Drupal (drush php:eval) before anything is written. Checks the
+          // content types, author, language and text format, and returns what each
+          // content type can hold and the terms tags may use. Prints one TIPELINE_JSON= line.
+          const INFO_PHP = String.raw`
+          $out = ['bundles' => [], 'info' => [], 'terms' => [], 'notes' => []];
+          try {
+            $etm = \Drupal::entityTypeManager();
+            $efm = \Drupal::service('entity_field.manager');
+            $lm = \Drupal::languageManager();
+            $mh = \Drupal::moduleHandler();
+            $out['siteName'] = (string) \Drupal::config('system.site')->get('name');
+
+            $lang = $cfg['lang'] !== '' ? $lm->getLanguage($cfg['lang']) : $lm->getDefaultLanguage();
+            if (!$lang) throw new \RuntimeException('the site has no language "' . $cfg['lang'] . '". Languages: ' . implode(', ', array_keys($lm->getLanguages())));
+            $out['lang'] = ['id' => $lang->getId(), 'name' => $lang->getName()];
+
+            // The author, by user name or email; user 1 when none is given.
+            $users = $etm->getStorage('user');
+            if ($cfg['author'] === '') $account = $users->load(1);
+            else {
+              $found = $users->loadByProperties(['name' => $cfg['author']]) ?: $users->loadByProperties(['mail' => $cfg['author']]);
+              $account = $found ? reset($found) : NULL;
+            }
+            if (!$account) throw new \RuntimeException($cfg['author'] === '' ? 'the site has no user 1; set "Author"' : 'the site has no user named or with the email "' . $cfg['author'] . '" ("Author")');
+            $out['author'] = ['uid' => (int) $account->id(), 'name' => (string) $account->getAccountName()];
+
+            // The text format: the one asked for, else basic_html, full_html, or the first that isn't plain text.
+            $formats = $etm->getStorage('filter_format')->loadByProperties(['status' => TRUE]);
+            if ($cfg['format'] !== '') {
+              if (!isset($formats[$cfg['format']])) throw new \RuntimeException('the site has no text format "' . $cfg['format'] . '". Text formats: ' . implode(', ', array_keys($formats)));
+              $format = $cfg['format'];
+            }
+            else {
+              $format = isset($formats['basic_html']) ? 'basic_html' : (isset($formats['full_html']) ? 'full_html' : '');
+              if ($format === '') foreach (array_keys($formats) as $id) if ($id !== 'plain_text' && $format === '') $format = $id;
+              if ($format === '') throw new \RuntimeException('the site has no text format for HTML; set "Text format"');
+            }
+            $out['format'] = $format;
+
+            // Each content type asked for, by machine name or name.
+            $types = $etm->getStorage('node_type')->loadMultiple();
+            $out['types'] = array_map(fn ($t) => (string) $t->label(), $types);
+            $mi = $mh->moduleExists('content_moderation') ? \Drupal::service('content_moderation.moderation_information') : NULL;
+            $mm = $mh->moduleExists('metatag');
+            $vocabs = [];
+            foreach ($cfg['bundles'] as $want) {
+              $hit = NULL;
+              foreach ($types as $id => $type) {
+                if (strtolower($id) === strtolower($want) || mb_strtolower((string) $type->label()) === mb_strtolower($want)) $hit = $id;
+              }
+              $out['bundles'][$want] = $hit;
+              if ($hit === NULL || isset($out['info'][$hit])) continue;
+
+              $defs = $efm->getFieldDefinitions('node', $hit);
+              $i = ['label' => (string) $types[$hit]->label(), 'problem' => '', 'summary' => FALSE, 'metatag' => '', 'tags' => NULL, 'titleSuffix' => '', 'state' => ''];
+              $tf = $defs[$cfg['textField']] ?? NULL;
+              if (!$tf || !in_array($tf->getType(), ['text_with_summary', 'text_long'], TRUE)) {
+                $i['problem'] = 'the content type ' . $i['label'] . ' has no formatted long text field "' . $cfg['textField'] . '" ("Text field")';
+              }
+              $i['summary'] = $tf && $tf->getType() === 'text_with_summary';
+              foreach ($defs as $fn => $d) if ($d->getType() === 'metatag' && $i['metatag'] === '') $i['metatag'] = $fn;
+              if ($cfg['tagsField'] !== '' && isset($defs[$cfg['tagsField']])) {
+                $d = $defs[$cfg['tagsField']];
+                $s = $d->getSettings();
+                if ($d->getType() === 'entity_reference' && ($s['target_type'] ?? '') === 'taxonomy_term') {
+                  $v = array_values(array_keys($s['handler_settings']['target_bundles'] ?? []));
+                  if (!$v) $v = array_keys($etm->getStorage('taxonomy_vocabulary')->loadMultiple());
+                  $card = $d->getFieldStorageDefinition()->getCardinality();
+                  $i['tags'] = ['vocabs' => $v, 'max' => $card < 0 ? 5 : min(5, $card)];
+                  foreach ($v as $vid) $vocabs[$vid] = TRUE;
+                }
+              }
+              // What Metatag adds after the title, e.g. " | Example": kept on drafted meta titles.
+              if ($mm) {
+                foreach (['metatag.metatag_defaults.node__' . $hit, 'metatag.metatag_defaults.node', 'metatag.metatag_defaults.global'] as $name) {
+                  $pattern = (string) (\Drupal::config($name)->get('tags')['title'] ?? '');
+                  if ($pattern === '') continue;
+                  if (strpos($pattern, '[node:title]') === 0) $i['titleSuffix'] = \Drupal::token()->replace(substr($pattern, strlen('[node:title]')), [], ['clear' => TRUE]);
+                  break;
+                }
+              }
+              // Content moderation: the Draft state, else the first state that isn't published.
+              if ($mi && ($wf = $mi->getWorkflowForEntityTypeAndBundle('node', $hit))) {
+                $states = $wf->getTypePlugin()->getStates();
+                if (isset($states['draft']) && !$states['draft']->isPublishedState()) $i['state'] = 'draft';
+                else foreach ($states as $sid => $st) if ($i['state'] === '' && !$st->isPublishedState()) $i['state'] = $sid;
+                if ($i['state'] === '') $i['problem'] = 'the content type ' . $i['label'] . ' uses the workflow "' . $wf->label() . '", which has no unpublished state to save a draft in';
+              }
+              $out['info'][$hit] = $i;
+            }
+
+            if (array_intersect(['metaDescription', 'metaTitle'], $cfg['fields'])) {
+              if (!$mm) $out['notes'][] = 'The Metatag module isn\'t on, so no meta titles or descriptions.';
+              else {
+                $lacking = array_values(array_map(fn ($i) => $i['label'], array_filter($out['info'], fn ($i) => $i['metatag'] === '')));
+                if ($lacking) $out['notes'][] = 'No Metatag field, so no meta titles or descriptions: ' . implode(', ', $lacking) . ' (add a "Meta tags" field to set them per page).';
+              }
+            }
+            if (in_array('summary', $cfg['fields'], TRUE)) {
+              $lacking = array_values(array_map(fn ($i) => $i['label'], array_filter($out['info'], fn ($i) => !$i['summary'] && $i['problem'] === '')));
+              if ($lacking) $out['notes'][] = 'The text field "' . $cfg['textField'] . '" has no summary, so no summaries: ' . implode(', ', $lacking) . '.';
+            }
+            if (in_array('tags', $cfg['fields'], TRUE)) {
+              $lacking = array_values(array_map(fn ($i) => $i['label'], array_filter($out['info'], fn ($i) => !$i['tags'])));
+              if ($lacking) $out['notes'][] = 'No taxonomy field "' . $cfg['tagsField'] . '", so no tags: ' . implode(', ', $lacking) . '.';
+            }
+
+            // The terms the model may pick, up to 500 per vocabulary.
+            foreach (array_keys($vocabs) as $vid) {
+              $ids = $etm->getStorage('taxonomy_term')->getQuery()->accessCheck(FALSE)->condition('vid', $vid)->sort('name')->range(0, 500)->execute();
+              $out['terms'][$vid] = array_values(array_map(fn ($t) => (string) $t->label(), $etm->getStorage('taxonomy_term')->loadMultiple($ids)));
+            }
+          } catch (\Throwable $e) {
+            $out['error'] = get_class($e) . ': ' . $e->getMessage();
+          }
+          echo "\nTIPELINE_JSON=" . json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+          `;
+
+          // Runs inside Drupal (drush php:eval), once per page. Saves it unpublished
+          // (Draft under content moderation), never published. Prints one TIPELINE_JSON= line.
+          const CREATE_PHP = String.raw`
+          $out = [];
+          try {
+            $etm = \Drupal::entityTypeManager();
+            $efm = \Drupal::service('entity_field.manager');
+            $p = $cfg['page'];
+            $defs = $efm->getFieldDefinitions('node', $p['bundle']);
+            $node = $etm->getStorage('node')->create([
+              'type' => $p['bundle'],
+              'langcode' => $cfg['lang'],
+              'title' => $p['title'],
+              'uid' => $cfg['uid'],
+              'status' => 0,
+            ]);
+            $text = ['value' => $p['body'], 'format' => $cfg['format']];
+            if ($p['summary'] !== '' && $defs[$cfg['textField']]->getType() === 'text_with_summary') $text['summary'] = $p['summary'];
+            $node->set($cfg['textField'], $text);
+
+            $notes = [];
+            if ($p['metaTitle'] !== '' || $p['metaDescription'] !== '') {
+              $mf = '';
+              foreach ($defs as $fn => $d) if ($d->getType() === 'metatag' && $mf === '') $mf = $fn;
+              if ($mf !== '') {
+                $data = [];
+                if ($p['metaTitle'] !== '') $data['title'] = $p['metaTitle'];
+                if ($p['metaDescription'] !== '') $data['description'] = $p['metaDescription'];
+                $node->set($mf, function_exists('metatag_data_encode') ? metatag_data_encode($data) : json_encode($data));
+              }
+            }
+            if ($p['tags'] && $cfg['tagsField'] !== '' && isset($defs[$cfg['tagsField']])) {
+              $vocabs = array_keys($defs[$cfg['tagsField']]->getSettings()['handler_settings']['target_bundles'] ?? []);
+              $tids = [];
+              foreach ($p['tags'] as $name) {
+                $q = $etm->getStorage('taxonomy_term')->getQuery()->accessCheck(FALSE)->condition('name', $name);
+                if ($vocabs) $q->condition('vid', $vocabs, 'IN');
+                $ids = $q->range(0, 1)->execute();
+                if ($ids) $tids[] = ['target_id' => (int) reset($ids)];
+                else $notes[] = 'no term named "' . $name . '" any more';
+              }
+              if ($tids) $node->set($cfg['tagsField'], $tids);
+            }
+            if ($p['state'] !== '' && $node->hasField('moderation_state')) $node->set('moderation_state', $p['state']);
+
+            $node->setNewRevision(TRUE);
+            $node->setRevisionUserId($cfg['uid']);
+            $node->setRevisionCreationTime(\Drupal::time()->getRequestTime());
+            $node->setRevisionLogMessage(mb_substr('Tipeline AI draft from the topic "' . $p['topic'] . '" (not reviewed yet)' . (($p['checks'] ?? '') !== '' ? '. Check: ' . $p['checks'] : ''), 0, 1000));
+            $node->setUnpublished();
+            $node->save();
+            // Never leave an AI draft published, whatever a module did on save.
+            if ($node->isPublished()) {
+              $node->setUnpublished();
+              $node->save();
+              $notes[] = 'a module published it on save; it was unpublished again';
+            }
+            $out = [
+              'nid' => (int) $node->id(),
+              'page' => $node->toUrl('canonical', ['absolute' => TRUE])->toString(),
+              'edit' => $node->toUrl('edit-form', ['absolute' => TRUE])->toString(),
+              'notes' => $notes,
+            ];
+          } catch (\Throwable $e) {
+            $out['error'] = get_class($e) . ': ' . $e->getMessage();
+          }
+          echo "\nTIPELINE_JSON=" . json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+          `;
+
+          return {
+            url,
+            host,
+            sshHost,
+            sshPort,
+            sshUser,
+            sshKeyPath: expandHome(pick(input.sshKeyPath, env.sshKeyPath)),
+            projectDir,
+            topic,
+            keywords: String(input.keywords ?? '').trim(),
+            notes: String(input.notes ?? '').trim(),
+            useSheet: !topic,
+            spreadsheet,
+            tab: String(input.tab ?? '').trim() || 'Topics',
+            contentType,
+            fields,
+            tagsField,
+            textField,
+            textFormat,
+            language,
+            author: String(input.author ?? '').trim(),
+            words,
+            guidance: String(input.guidance ?? '').trim(),
+            maxTopics,
+            save: isOn(input.save),
+            review: isOn(input.review),
+            provider,
+            model: String(input.aiModel ?? '').trim() || MODELS[provider],
+            limits: LIMITS,
+            labels: LABELS,
+            infoPhp: INFO_PHP,
+            createPhp: CREATE_PHP,
+          };
+        context:
+          input:
+            topic: '{{ topic }}'
+            keywords: '{{ keywords }}'
+            notes: '{{ notes }}'
+            spreadsheet: '{{ spreadsheet }}'
+            tab: '{{ tab }}'
+            contentType: '{{ contentType }}'
+            fields: '{{ fields }}'
+            tagsField: '{{ tagsField }}'
+            words: '{= words =}'
+            guidance: '{{ guidance }}'
+            language: '{{ language }}'
+            author: '{{ author }}'
+            textField: '{{ textField }}'
+            textFormat: '{{ textFormat }}'
+            maxTopics: '{= maxTopics =}'
+            save: '{= save =}'
+            review: '{= review =}'
+            aiProvider: '{{ aiProvider }}'
+            aiModel: '{{ aiModel }}'
+            siteUrl: '{{ siteUrl }}'
+            sshHost: '{{ sshHost }}'
+            sshUser: '{{ sshUser }}'
+            sshKeyPath: '{{ sshKeyPath }}'
+            projectDir: '{{ projectDir }}'
+          env:
+            siteUrl: '{{ _env.DRUSH_SITE_URI }}'
+            sshHost: '{{ _env.DRUSH_SSH_HOST }}'
+            sshUser: '{{ _env.DRUSH_SSH_USER }}'
+            sshKeyPath: '{{ _env.DRUSH_SSH_KEY_PATH }}'
+            projectDir: '{{ _env.DRUSH_PROJECT_DIR }}'
+            home: '{{ _env.HOME }}'
+            userProfile: '{{ _env.USERPROFILE }}'
+          # Only whether there is a key: the key itself never goes into a script.
+          hasApiKey: '{% if aiApiKey != blank %}yes{% endif %}'
+          keyKind: '{% if aiApiKey contains "sk-ant-" %}anthropic{% elsif aiApiKey contains "sk-" %}other{% endif %}'
+      destination: site
+
+    # The topics sheet, only when no topic is typed in.
+    - group: flow
+      name: ifConditional
+      label: Read the topics sheet
+      params:
+        firstOperand: '{= site.useSheet =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: api
+            name: auth
+            label: Sign in to Google
+            params:
+              type: oauth2
+              clientId: '{{ _env.GOOGLE_CLIENT_ID }}'
+              clientSecret: '{{ _env.GOOGLE_CLIENT_SECRET }}'
+              scopes:
+                - 'https://www.googleapis.com/auth/spreadsheets'
+              authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth'
+              tokenEndpoint: 'https://oauth2.googleapis.com/token'
+              token: '{= _global.googleSheetsToken =}'
+            destination: googleToken
+
+          # Keeps the sign-in for next time. Skipped (not failed) when the global
+          # variable doesn't exist.
+          - group: variable
+            name: set
+            label: Remember the sign-in
+            onError: continue
+            params:
+              name: _global.googleSheetsToken
+              value: '{= googleToken =}'
+
+          - group: googlesheets
+            name: getSpreadsheet
+            params:
+              accessToken: '{{ googleToken.access_token }}'
+              spreadsheetId: '{{ site.spreadsheet }}'
+            destination: info
+
+          - group: script
+            name: runScript
+            label: Find the tab
+            params:
+              code: |
+                const wanted = site.tab;
+                const found = (info.sheets ?? []).find((s) => s.title === wanted)
+                  ?? (info.sheets ?? []).find((s) => String(s.title).toLowerCase() === wanted.toLowerCase());
+                const title = found ? found.title : wanted;
+                return { title, exists: !!found, range: `'${title.replace(/'/g, "''")}'` };
+              context:
+                info: '{= info =}'
+                site: '{= site =}'
+            destination: sheet
+
+          - group: flow
+            name: ifConditional
+            label: Make the tab
+            params:
+              firstOperand: '{= sheet.exists =}'
+              compareAs: boolean
+              operator: isFalse
+              actions:
+                - group: googlesheets
+                  name: addSheet
+                  params:
+                    accessToken: '{{ googleToken.access_token }}'
+                    spreadsheetId: '{{ info.id }}'
+                    title: '{{ sheet.title }}'
+
+          - group: googlesheets
+            name: getRows
+            params:
+              accessToken: '{{ googleToken.access_token }}'
+              spreadsheetId: '{{ info.id }}'
+              range: '{{ sheet.range }}'
+              headerRow: false
+            destination: grid
+
+    # The typed-in topic, or the sheet's rows still to write (empty Status or
+    # "ready", for this site or no site), and the settings for the site check.
+    - group: script
+      name: runScript
+      label: Pick the topics
+      params:
+        code: |
+          const letters = (i) => {
+            let s = '';
+            for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+            return s;
+          };
+          const toPhp = (cfg) => "$cfg = json_decode('" + JSON.stringify(cfg).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "', TRUE);";
+          const topics = [];
+          let cols = {};
+          let headerWrite = null;
+          let more = 0;
+          let emptyTab = false;
+
+          if (!site.useSheet) {
+            topics.push({ key: 't1', row: 0, topic: site.topic, keywords: site.keywords, notes: site.notes, bundle: site.contentType });
+          } else {
+            const IN = ['Topic', 'Keywords', 'Notes', 'Content type', 'Site'];
+            const OUT = ['Status', 'Title', 'Page', 'Edit', 'Words', 'Message', 'Updated'];
+            const header = (grid[0] ?? []).map((h) => String(h ?? '').trim());
+            emptyTab = !header.some(Boolean);
+            if (emptyTab) {
+              [...IN, ...OUT].forEach((c, i) => { cols[c] = i; });
+              headerWrite = { range: `${sheet.range}!A1:${letters(IN.length + OUT.length - 1)}1`, values: [[...IN, ...OUT]] };
+            } else {
+              for (const c of [...IN, ...OUT]) {
+                const i = header.findIndex((h) => h.toLowerCase() === c.toLowerCase());
+                if (i >= 0) cols[c] = i;
+              }
+              if (cols.Topic === undefined) throw new Error(`The tab "${sheet.title}" has no "Topic" column. Put one topic per row under a "Topic" heading (Keywords, Notes, Content type and Site are optional), or use an empty tab and the workflow adds the columns.`);
+              // The columns this workflow fills in go after the last one, when missing (not when
+              // "Save to the site" is off: then the rows aren't written).
+              const added = OUT.filter((c) => cols[c] === undefined);
+              if (added.length && site.save) {
+                const start = header.length;
+                added.forEach((c, k) => { cols[c] = start + k; });
+                headerWrite = { range: `${sheet.range}!${letters(start)}1:${letters(start + added.length - 1)}1`, values: [added] };
+              }
+              for (let r = 1; r < grid.length; r++) {
+                const row = grid[r] ?? [];
+                const cell = (c) => (cols[c] === undefined ? '' : String(row[cols[c]] ?? '').trim());
+                if (!cell('Topic')) continue;
+                const rowSite = cell('Site').toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
+                if (rowSite && rowSite !== site.host) continue;
+                if (!['', 'ready'].includes(cell('Status').toLowerCase())) continue;
+                if (topics.length >= site.maxTopics) { more++; continue; }
+                topics.push({ key: 'r' + (r + 1), row: r + 1, topic: cell('Topic'), keywords: cell('Keywords'), notes: cell('Notes'), bundle: cell('Content type') || site.contentType });
+              }
+            }
+          }
+
+          const cfg = {
+            bundles: [...new Set(topics.map((t) => t.bundle))],
+            textField: site.textField,
+            tagsField: site.tagsField,
+            lang: site.language,
+            author: site.author,
+            format: site.textFormat,
+            fields: site.fields,
+          };
+          return { topics, any: topics.length > 0, cols, headerWrite, more, emptyTab, phpArgs: [toPhp(cfg) + '\n' + site.infoPhp] };
+        context:
+          site: '{= site =}'
+          grid: '{= grid =}'
+          sheet: '{= sheet =}'
+      destination: queue
+
+    # RAW, so a heading stays text.
+    - group: flow
+      name: ifConditional
+      label: Add the columns
+      params:
+        firstOperand: '{% if queue.headerWrite %}yes{% endif %}'
+        compareAs: string
+        operator: notEmpty
+        actions:
+          - group: googlesheets
+            name: updateRange
+            params:
+              accessToken: '{{ googleToken.access_token }}'
+              spreadsheetId: '{{ info.id }}'
+              range: '{{ queue.headerWrite.range }}'
+              values: '{= queue.headerWrite.values =}'
+              valueInput: RAW
+
+    - group: flow
+      name: ifConditional
+      label: Write
+      params:
+        firstOperand: '{= queue.any =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: ssh
+            name: connect
+            params:
+              config:
+                host: '{{ site.sshHost }}'
+                port: '{= site.sshPort =}'
+                username: '{{ site.sshUser }}'
+                privateKeyPath: '{{ site.sshKeyPath }}'
+                passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+            destination: connection
+
+          # Carries on when it fails, so the connection is closed first; the next step ends the run with the reason.
+          - group: drush
+            name: run
+            label: Check the site
+            params:
+              connection: '{= connection =}'
+              projectDir: '{{ site.projectDir }}'
+              uri: '{{ site.url }}'
+              command: php:eval
+              args: '{= queue.phpArgs =}'
+            destination: infoRun
+            onError: continue
+
+          - group: ssh
+            name: close
+            params:
+              connection: '{= connection =}'
+
+          # One request per topic for its plan: title, sections with their points,
+          # and the extra fields its content type can hold.
+          - group: script
+            name: runScript
+            label: Plan the pages
+            params:
+              code: |
+                const out = String(run?.stdout || '');
+                const line = out.split('\n').find((l) => l.startsWith('TIPELINE_JSON='));
+                if (!line) {
+                  throw new Error('Couldn\'t read ' + site.host + '. Check the SSH settings and the project folder; the "Check the site" step shows the error.' + (out.trim() ? ' Drush said: ' + out.trim().slice(-400) : ''));
+                }
+                const r = JSON.parse(line.slice('TIPELINE_JSON='.length));
+                if (r.error) throw new Error('Checking ' + site.host + ' failed: ' + r.error.replace(/^RuntimeException: /, ''));
+
+                const RULES = {
+                  summary: `"summary": the teaser shown in lists of pages. 1 or 2 plain sentences, ${site.limits.summary[0]}–${site.limits.summary[1]} characters, about the subject itself; never a sentence about the page ("This page…", "This guide walks through…").`,
+                  metaDescription: `"metaDescription": the description search engines show. ${site.limits.metaDescription[0]}–155 characters, plain text, the main keyword early, written to make a searcher click; no quotes, never "This page…".`,
+                  metaTitle: '"metaTitle": the title search engines show, without the site name (it\'s added after it). At most titleRoom characters (count them), the main keyword first, a complete phrase: never one that stops on "and", "of" or a colon.',
+                  tags: '"tags": a list of 1 to maxTags term names copied exactly from allowedTags. Only terms that clearly fit; an empty list if none do.',
+                };
+                const sectionsFor = (words) => Math.max(3, Math.min(8, Math.round(words / 220)));
+                const SYSTEM = [
+                  'You plan new pages for a website. An editor reviews, fact-checks and finishes every page before it is published.',
+                  `Write in ${r.lang.name}. Plan a page that answers what someone searching for the topic wants to know, in a sensible order, without repeating itself.`,
+                  'Plan only what can be written from the notes given and from well-documented, settled facts. No made-up figures, prices, dates, names, quotes, studies or sources.',
+                  'Headings are short and plain (no numbering, no colons with clever second halves, no "Introduction" or "Conclusion"). The title is specific and natural, under 70 characters, with the main keyword when it reads well.',
+                  'The intro points are a short lead-in to the subject, never a description of the page or its readers. Facts and details belong to the sections, each in one place only, so no two sections (or the intro and a section) cover the same thing. The first section is never a general overview of who or what the topic is: the intro already does that.',
+                  'Reply with JSON only, no other text: {"title": "...", "intro": ["what the opening paragraph covers", ...], "sections": [{"heading": "...", "points": ["...", ...]}, ...], <one key per extra field asked for>, "confidence": <0 to 1, how well the notes and widely known facts cover this topic>}.',
+                  'Extra fields, only when the request asks for them:',
+                  ...Object.values(RULES).map((rule) => '- ' + rule),
+                ].join('\n');
+
+                const failed = [];
+                const pages = [];
+                const jobs = [];
+                for (const t of queue.topics) {
+                  const bundle = r.bundles[t.bundle];
+                  const i = bundle ? r.info[bundle] : null;
+                  if (!i) {
+                    failed.push({ ...t, why: `the site has no content type "${t.bundle}". Content types: ${Object.keys(r.types || {}).join(', ')}` });
+                    continue;
+                  }
+                  if (i.problem) { failed.push({ ...t, why: i.problem }); continue; }
+                  const extra = site.fields.filter((f) =>
+                    (f === 'summary' && i.summary) || ((f === 'metaDescription' || f === 'metaTitle') && i.metatag) || (f === 'tags' && i.tags));
+                  const allowedTags = i.tags ? [...new Set(i.tags.vocabs.flatMap((v) => r.terms[v] || []))] : [];
+                  const sections = sectionsFor(site.words);
+                  const page = { ...t, bundle, bundleLabel: i.label, extra, state: i.state, titleSuffix: i.titleSuffix || '', allowedTags, maxTags: i.tags ? i.tags.max : 0, sections };
+                  pages.push(page);
+                  const request = {
+                    topic: t.topic,
+                    keywords: t.keywords || undefined,
+                    notes: t.notes || undefined,
+                    guidance: site.guidance || undefined,
+                    contentType: i.label,
+                    length: `about ${site.words} words: a short introduction and ${sections} sections`,
+                    extraFields: extra,
+                  };
+                  if (extra.includes('metaTitle')) request.titleRoom = Math.max(20, site.limits.metaTitle[1] - page.titleSuffix.length);
+                  if (extra.includes('tags')) { request.maxTags = page.maxTags; request.allowedTags = allowedTags; }
+                  jobs.push({ key: t.key, prompt: 'Plan this page.\n\n' + JSON.stringify(request, null, 1), maxTokens: 2000 });
+                }
+                return { siteName: r.siteName || '', lang: r.lang, author: r.author, format: r.format, notes: r.notes || [], system: SYSTEM, pages, failed, jobs };
+              context:
+                run: '{= infoRun =}'
+                site: '{= site =}'
+                queue: '{= queue =}'
+            destination: planning
+
+          # A failed request leaves an empty reply: its topic is reported, not written.
+          - group: flow
+            name: forEachLoop
+            label: Ask for the plans
+            params:
+              iterable: '{= planning.jobs =}'
+              currentItem: job
+              actions:
+                - { group: variable, name: set, params: { name: reply, value: '' } }
+                - group: ai
+                  name: prompt
+                  params:
+                    provider: '{{ site.provider }}'
+                    model: '{{ site.model }}'
+                    apiKey: '{{ aiApiKey }}'
+                    systemMessage: '{= planning.system =}'
+                    prompt: '{= job.prompt =}'
+                    temperature: 0.5
+                    maxTokens: '{= job.maxTokens =}'
+                  destination: reply
+                  onError: continue
+                - group: script
+                  name: runScript
+                  label: Keep the plan
+                  params:
+                    code: |
+                      return [...outlines, { key: job.key, reply: String(reply ?? '') }];
+                    context:
+                      outlines: '{= outlines =}'
+                      job: '{= job =}'
+                      reply: '{= reply =}'
+                  destination: outlines
+
+          # Reads each plan and makes one request per part: the introduction now,
+          # each section after it (they get its text), all knowing the whole plan.
+          - group: script
+            name: runScript
+            label: Plan the sections
+            params:
+              code: |
+                // The first {...} in the reply: models sometimes wrap JSON in a code fence.
+                const parse = (text) => {
+                  const start = text.indexOf('{');
+                  const end = text.lastIndexOf('}');
+                  if (start < 0 || end <= start) return null;
+                  try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+                };
+                const plain = (s) => String(s ?? '').replace(/\s+/g, ' ').replace(/\*\*|__|`|^#+\s*/g, '').trim();
+                const SYSTEM = [
+                  'You write one part of a new web page at a time, following the page\'s plan. An editor reviews, fact-checks and finishes every page before it is published.',
+                  `Write in ${planning.lang.name}. Clear, specific and useful; short paragraphs; follow the writing guidance if there is one. Use the keywords where they read naturally, never stuffed.`,
+                  'The introduction is a short lead-in of 1 to 3 paragraphs that goes straight into the subject, leaving the details to the sections. Never write about the page itself or its readers ("This page", "This guide", "In this article", "What follows", "Below", "Each section", "for readers who").',
+                  'A section gets the introduction\'s text: never repeat what it says, nor what another section of the plan covers. Assume the reader has just read them.',
+                  'Facts: use the notes, and facts that are well documented and settled (dates of birth, past results, titles won, history). Never invent anything: no made-up figures, prices, quotes, studies, sources or personal experiences. Write [FACT NEEDED: what is needed] in place of a fact only when you don\'t know it, or when it may have changed since your training (current team, job or status, running totals and records, prices, opening hours, schedules). Inside the brackets, name the missing fact only: no notes to the editor. A fact you don\'t know that the text can do without is left out, not marked: never build a sentence around a marker.',
+                  'No marketing filler ("Discover", "Look no further", "In today\'s world", "nestled"), no emoji, no links, no images, no Markdown.',
+                  'Reply with the HTML of this part only, using <p>, <ul>, <ol>, <li>, <h3>, <strong> and <em>, no attributes. Don\'t repeat the part\'s heading or the page title (they are added), don\'t cover other sections\' points, and don\'t sum up the page unless this is the last section.',
+                ].join('\n');
+
+                // No reply at all: the provider refused every request (Core keeps the
+                // reason in the "Ask for the plans" step only), so stop with the likely causes.
+                if (planning.jobs.length && outlines.every((o) => !o.reply)) {
+                  throw new Error(`${site.provider} (model ${site.model}) didn't answer any request. Check that "AI provider" is the service "AI API key" belongs to (now ${site.provider}), that the key works, and that "AI model" exists for it. The "Ask for the plans" step shows the provider's error.`);
+                }
+
+                const failed = [...planning.failed];
+                const pages = [];
+                const jobs = [];
+                const waiting = [];
+                const replies = new Map(outlines.map((o) => [o.key, o.reply]));
+                for (const p of planning.pages) {
+                  const reply = replies.get(p.key) || '';
+                  const plan = reply ? parse(reply) : null;
+                  const sections = Array.isArray(plan?.sections)
+                    ? plan.sections.map((s) => ({ heading: plain(s?.heading), points: (Array.isArray(s?.points) ? s.points : []).map(plain).filter(Boolean) })).filter((s) => s.heading)
+                    : [];
+                  const title = plain(plan?.title);
+                  if (!title || !sections.length) {
+                    failed.push({ ...p, why: reply ? 'the plan wasn\'t the JSON asked for' : 'no plan (the request failed: see the "Ask for the plans" step)' });
+                    continue;
+                  }
+                  const intro = (Array.isArray(plan.intro) ? plan.intro : [plan.intro]).map(plain).filter(Boolean);
+                  pages.push({ ...p, title, intro, outline: sections, plan, confidence: Number(plan.confidence) });
+
+                  // About 12% for the introduction, the rest shared by the sections.
+                  const introWords = Math.max(60, Math.round(site.words * 0.12));
+                  const sectionWords = Math.max(80, Math.round((site.words - introWords) / sections.length));
+                  const base = {
+                    page: title,
+                    topic: p.topic,
+                    keywords: p.keywords || undefined,
+                    notes: p.notes || undefined,
+                    guidance: site.guidance || undefined,
+                    plan: { introduction: intro, sections: sections.map((s) => s.heading) },
+                  };
+                  const parts = [{ part: 0, heading: '', points: intro, words: introWords }, ...sections.map((s, k) => ({ part: k + 1, heading: s.heading, points: s.points, words: sectionWords }))];
+                  for (const part of parts) {
+                    const request = {
+                      ...base,
+                      write: part.part === 0 ? 'the introduction (the opening paragraphs, before the first section; no heading)' : `section ${part.part} of ${sections.length}: "${part.heading}"${part.part === sections.length ? ' (the last section)' : ''}`,
+                      dontRepeat: part.part === 0 ? 'the details of the sections' : 'what the introduction and the other sections cover',
+                      points: part.points,
+                      length: `about ${part.words} words`,
+                    };
+                    const job = { key: p.key, part: part.part, request, maxTokens: Math.min(4000, 300 + part.words * 3) };
+                    // The introduction is written first; the sections wait for its text.
+                    if (part.part === 0) jobs.push({ ...job, prompt: 'Write this part of the page.\n\n' + JSON.stringify(request, null, 1) });
+                    else waiting.push(job);
+                  }
+                }
+                return { system: SYSTEM, pages, failed, jobs, waiting };
+              context:
+                planning: '{= planning =}'
+                outlines: '{= outlines =}'
+                site: '{= site =}'
+            destination: writing
+
+          - group: flow
+            name: forEachLoop
+            label: Write the introductions
+            params:
+              iterable: '{= writing.jobs =}'
+              currentItem: job
+              actions:
+                - { group: variable, name: set, params: { name: reply, value: '' } }
+                - group: ai
+                  name: prompt
+                  params:
+                    provider: '{{ site.provider }}'
+                    model: '{{ site.model }}'
+                    apiKey: '{{ aiApiKey }}'
+                    systemMessage: '{= writing.system =}'
+                    prompt: '{= job.prompt =}'
+                    temperature: 0.7
+                    maxTokens: '{= job.maxTokens =}'
+                  destination: reply
+                  onError: continue
+                - group: script
+                  name: runScript
+                  label: Keep the introduction
+                  params:
+                    code: |
+                      return [...parts, { key: job.key, part: job.part, reply: String(reply ?? '') }];
+                    context:
+                      parts: '{= parts =}'
+                      job: '{= job =}'
+                      reply: '{= reply =}'
+                  destination: parts
+
+          # Each section's request gets its page's introduction as written, so it
+          # can leave out what the introduction already says.
+          - group: script
+            name: runScript
+            label: Give the sections the introduction
+            params:
+              code: |
+                const textOf = (html) => String(html ?? '').replace(/```[a-z]*/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+                const intros = new Map(parts.filter((x) => x.part === 0).map((x) => [x.key, textOf(x.reply).slice(0, 2000)]));
+                const jobs = writing.waiting.map((w) => {
+                  const request = { ...w.request };
+                  const intro = intros.get(w.key);
+                  if (intro) request.introduction = intro;
+                  return { key: w.key, part: w.part, maxTokens: w.maxTokens, prompt: 'Write this part of the page.\n\n' + JSON.stringify(request, null, 1) };
+                });
+                return { jobs };
+              context:
+                writing: '{= writing =}'
+                parts: '{= parts =}'
+            destination: sectionJobs
+
+          - group: flow
+            name: forEachLoop
+            label: Write the sections
+            params:
+              iterable: '{= sectionJobs.jobs =}'
+              currentItem: job
+              actions:
+                - { group: variable, name: set, params: { name: reply, value: '' } }
+                - group: ai
+                  name: prompt
+                  params:
+                    provider: '{{ site.provider }}'
+                    model: '{{ site.model }}'
+                    apiKey: '{{ aiApiKey }}'
+                    systemMessage: '{= writing.system =}'
+                    prompt: '{= job.prompt =}'
+                    temperature: 0.7
+                    maxTokens: '{= job.maxTokens =}'
+                  destination: reply
+                  onError: continue
+                - group: script
+                  name: runScript
+                  label: Keep the section
+                  params:
+                    code: |
+                      return [...parts, { key: job.key, part: job.part, reply: String(reply ?? '') }];
+                    context:
+                      parts: '{= parts =}'
+                      job: '{= job =}'
+                      reply: '{= reply =}'
+                  destination: parts
+
+          # Cleans each part down to plain HTML, puts every page together, holds
+          # the summary and meta tags to their lengths, keeps only known tags.
+          - group: script
+            name: runScript
+            label: Put the pages together
+            params:
+              code: |
+                const QUOTES = /^["'“”‘’«»]+|["'“”‘’«»]+$/g;
+                const clean = (s) => String(s ?? '')
+                  .replace(/\s+/g, ' ')
+                  .replace(/\*\*|__|`/g, '')
+                  .trim()
+                  .replace(QUOTES, '')
+                  .replace(/^(meta ?(description|title)|summary|description|title)\s*:\s*/i, '')
+                  .replace(QUOTES, '')
+                  .trim();
+                // Cut to max characters at a sentence end if one is close, else at a word.
+                const fit = (s, max) => {
+                  if (s.length <= max) return s;
+                  const cut = s.slice(0, max);
+                  const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '), cut.endsWith('.') ? cut.length - 1 : -1);
+                  if (stop >= max * 0.6) return cut.slice(0, stop + 1);
+                  const space = cut.lastIndexOf(' ');
+                  return (space > 0 ? cut.slice(0, space) : cut).replace(/[\s,;:–—-]+$/, '');
+                };
+                // A title that's too long is cut between words, and never ends on a joining word
+                // ("and", "of", "the") or a colon.
+                const fitTitle = (s, max) => {
+                  if (s.length <= max) return s;
+                  const cut = s.slice(0, max + 1);
+                  let v = cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : max);
+                  const JOIN = /\s+(and|or|of|the|a|an|for|with|to|in|on|at|by|from|&|vs\.?)$/i;
+                  for (let i = 0; i < 4; i++) v = v.replace(/[\s,;:–—|-]+$/, '').replace(JOIN, '');
+                  return v.replace(/[\s,;:–—|-]+$/, '');
+                };
+                // Sentences about the page itself ("This page walks through…").
+                const META = /\b(this (page|guide|article|post)|what follows|in this (article|guide|post|page)|each section|read on|for readers who)\b/i;
+                const dropMeta = (s) => {
+                  const kept = s.split(/(?<=[.!?])\s+/).filter((x) => !META.test(x));
+                  return kept.length ? kept.join(' ') : s;
+                };
+                const escape = (s) => String(s).replace(/&(?!(#\d+|#x[0-9a-f]+|[a-z]+);)/gi, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                // Only <p>, <ul>, <ol>, <li>, <h3>, <strong> and <em>, without attributes;
+                // other tags dropped (their text kept), Markdown and loose text turned into HTML.
+                const RENAME = { b: 'strong', i: 'em', h1: 'h3', h2: 'h3', h4: 'h3', h5: 'h3', h6: 'h3' };
+                const ALLOWED = new Set(['p', 'ul', 'ol', 'li', 'h3', 'strong', 'em']);
+                const toHtml = (reply) => {
+                  let s = String(reply ?? '').trim().replace(/^```[a-z]*\s*\n?|\n?```\s*$/gi, '');
+                  s = s.replace(/<(script|style|iframe|object)\b[\s\S]*?<\/\1\s*>/gi, '');
+                  if (!/<[a-z][^>]*>/i.test(s)) {
+                    // Plain text or Markdown: blocks become headings, lists or paragraphs.
+                    const inline = (t) => escape(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+                    s = s.split(/\n\s*\n/).map((block) => {
+                      const b = block.trim();
+                      if (!b) return '';
+                      if (/^#{1,6}\s/.test(b)) return `<h3>${inline(b.replace(/^#+\s*/, ''))}</h3>`;
+                      const lines = b.split('\n').map((l) => l.trim()).filter(Boolean);
+                      if (lines.every((l) => /^[-*•]\s+/.test(l))) return '<ul>' + lines.map((l) => `<li>${inline(l.replace(/^[-*•]\s+/, ''))}</li>`).join('') + '</ul>';
+                      if (lines.every((l) => /^\d+[.)]\s+/.test(l))) return '<ol>' + lines.map((l) => `<li>${inline(l.replace(/^\d+[.)]\s+/, ''))}</li>`).join('') + '</ol>';
+                      return `<p>${inline(lines.join(' '))}</p>`;
+                    }).join('\n');
+                  }
+                  s = s.replace(/<\/?([a-z][a-z0-9]*)\b[^>]*>/gi, (tag, name) => {
+                    const n = RENAME[name.toLowerCase()] || name.toLowerCase();
+                    if (!ALLOWED.has(n)) return n === 'br' ? ' ' : '';
+                    return tag.startsWith('</') ? `</${n}>` : `<${n}>`;
+                  });
+                  // One block per line: no blank lines, each list item on its own line.
+                  return s.replace(/<(p|h3|li|strong|em)>\s*<\/\1>/g, '')
+                    .replace(/\s*(<\/?(?:p|ul|ol|li|h3)>)\s*/g, '$1')
+                    .replace(/(<\/(?:p|h3|li|ul|ol)>|<(?:ul|ol)>)/g, '$1\n')
+                    .trim();
+                };
+                const textOf = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ');
+
+                const parts = new Map(partReplies.map((x) => [x.key + ':' + x.part, x.reply]));
+                const failed = [...writing.failed];
+                const pages = [];
+                for (const p of writing.pages) {
+                  const notes = [];
+                  const html = [];
+                  let missing = 0;
+                  for (let k = 0; k <= p.outline.length; k++) {
+                    const heading = k === 0 ? '' : p.outline[k - 1].heading;
+                    // A part that starts by restating its own heading (or the title) loses that line.
+                    const same = (x, y) => textOf(x).replace(/\s+/g, ' ').trim().toLowerCase() === String(y).trim().toLowerCase();
+                    const body = toHtml(parts.get(p.key + ':' + k) || '').replace(/^<h3>(.*?)<\/h3>\n?/, (m, h) => (same(h, heading || p.title) ? '' : m));
+                    if (heading) html.push(`<h2>${escape(heading)}</h2>`);
+                    if (body) html.push(body);
+                    else {
+                      missing++;
+                      html.push(`<p>[SECTION NOT WRITTEN: the model's request failed. Write it, or run the topic again.]</p>`);
+                      notes.push(`${heading ? `"${heading}"` : 'the introduction'} wasn't written`);
+                    }
+                  }
+                  if (missing === p.outline.length + 1) {
+                    failed.push({ ...p, why: 'no part was written (every request failed: see the "Write the sections" step)' });
+                    continue;
+                  }
+                  const body = html.join('\n');
+                  const words = textOf(body).split(/\s+/).filter(Boolean).length;
+                  // An introduction that still talks about the page is flagged for the editor.
+                  const introMeta = META.exec(textOf(toHtml(parts.get(p.key + ':0') || '')));
+                  if (introMeta) notes.push(`the introduction talks about the page ("${introMeta[0]}"): rewrite that sentence`);
+                  const factsNeeded = (body.match(/\[FACT NEEDED\b/gi) || []).length;
+
+                  // The extra fields, held to their lengths; tags only from the vocabulary.
+                  const plan = p.plan || {};
+                  const value = { summary: '', metaTitle: '', metaDescription: '' };
+                  let tags = [];
+                  for (const f of p.extra) {
+                    if (f === 'tags') {
+                      const lower = new Map(p.allowedTags.map((t) => [t.toLowerCase(), t]));
+                      const given = (Array.isArray(plan.tags) ? plan.tags : String(plan.tags ?? '').split(',')).map(clean).filter(Boolean);
+                      tags = [...new Set(given.map((t) => lower.get(t.toLowerCase())).filter(Boolean))].slice(0, p.maxTags || 5);
+                      const dropped = given.filter((t) => !lower.has(t.toLowerCase()));
+                      if (dropped.length) notes.push(`left out tags the vocabulary doesn't have: ${dropped.join(', ')}`);
+                      continue;
+                    }
+                    let v = clean(plan[f]);
+                    const [min, max] = site.limits[f];
+                    if (f === 'metaTitle') {
+                      const suffix = p.titleSuffix || '';
+                      if (suffix.trim() && v.endsWith(suffix.trim())) v = v.slice(0, -suffix.trim().length).trim().replace(/[\s|–—-]+$/, '');
+                      const room = Math.max(20, max - suffix.length);
+                      if (v.length > room) notes.push(`meta title shortened to fit with "${suffix.trim()}" (${room} characters)`);
+                      v = fitTitle(v, room);
+                      if (v) v += suffix;
+                    } else {
+                      v = fit(dropMeta(v), f === 'metaDescription' ? 160 : max);
+                    }
+                    if (v && v.length < min) notes.push(`${site.labels[f].toLowerCase()} is short (${v.length} characters)`);
+                    if (!v) notes.push(`no ${site.labels[f].toLowerCase()} in the plan`);
+                    value[f] = v;
+                  }
+                  if (factsNeeded) notes.unshift(`${factsNeeded} [FACT NEEDED] to fill in`);
+                  if (words < site.words * 0.6) notes.push(`shorter than asked (${words} words)`);
+                  if (Number.isFinite(p.confidence) && p.confidence < 0.5) notes.push('low confidence: the notes may not cover the topic');
+
+                  const page = {
+                    key: p.key,
+                    row: p.row,
+                    topic: p.topic,
+                    bundle: p.bundle,
+                    bundleLabel: p.bundleLabel,
+                    state: p.state,
+                    title: p.title,
+                    body,
+                    summary: value.summary,
+                    metaTitle: value.metaTitle,
+                    metaDescription: value.metaDescription,
+                    tags,
+                    words,
+                    factsNeeded,
+                    message: notes.join('; '),
+                  };
+                  pages.push(page);
+                }
+
+                // "Check the facts": the whole page as text, headings included, in one request each.
+                const REVIEW = [
+                  'You check a draft web page before an editor reviews it. You don\'t rewrite it.',
+                  'List the claims that are probably wrong, that contradict another part of the page, or that are specific enough to be worth checking because a mistake would embarrass the site (records, figures, dates, scores, names, firsts and mosts). Most likely errors first.',
+                  'Skip [FACT NEEDED] markers, style, and claims that are right and well known.',
+                  `Write in ${planning.lang.name}. Reply with JSON only, no other text: {"checks": [{"quote": "<a few words of the claim, copied exactly>", "why": "<short: what is wrong or what to check>"}]}, at most 8 items, an empty list if nothing needs checking.`,
+                ].join('\n');
+                const pageText = (pg) => pg.body
+                  .replace(/<h2>(.*?)<\/h2>/g, '\n## $1\n').replace(/<h3>(.*?)<\/h3>/g, '\n### $1\n').replace(/<li>/g, '- ')
+                  .replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\n{3,}/g, '\n\n').trim();
+                const reviewJobs = site.review
+                  ? pages.map((pg) => ({ key: pg.key, prompt: `Check this page.\n\nTitle: ${pg.title}\n\n${pageText(pg)}`, maxTokens: 1500 }))
+                  : [];
+                return { pages, failed, any: pages.length > 0, reviewSystem: REVIEW, reviewJobs };
+              context:
+                writing: '{= writing =}'
+                partReplies: '{= parts =}'
+                planning: '{= planning =}'
+                site: '{= site =}'
+            destination: assembled
+
+          - group: flow
+            name: ifConditional
+            label: Check the facts
+            params:
+              firstOperand: '{% if site.review and assembled.any %}yes{% endif %}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: flow
+                  name: forEachLoop
+                  label: Check each page
+                  params:
+                    iterable: '{= assembled.reviewJobs =}'
+                    currentItem: job
+                    actions:
+                      - { group: variable, name: set, params: { name: reply, value: '' } }
+                      - group: ai
+                        name: prompt
+                        params:
+                          provider: '{{ site.provider }}'
+                          model: '{{ site.model }}'
+                          apiKey: '{{ aiApiKey }}'
+                          systemMessage: '{= assembled.reviewSystem =}'
+                          prompt: '{= job.prompt =}'
+                          temperature: 0.2
+                          maxTokens: '{= job.maxTokens =}'
+                        destination: reply
+                        onError: continue
+                      - group: script
+                        name: runScript
+                        label: Keep the check
+                        params:
+                          code: |
+                            return [...reviews, { key: job.key, reply: String(reply ?? '') }];
+                          context:
+                            reviews: '{= reviews =}'
+                            job: '{= job =}'
+                            reply: '{= reply =}'
+                        destination: reviews
+
+          # Each page's claims to check, and the settings that save it (the checks
+          # go in its revision log too).
+          - group: script
+            name: runScript
+            label: Add the checks
+            params:
+              code: |
+                const toPhp = (cfg) => "$cfg = json_decode('" + JSON.stringify(cfg).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "', TRUE);";
+                const parse = (text) => {
+                  const start = text.indexOf('{');
+                  const end = text.lastIndexOf('}');
+                  if (start < 0 || end <= start) return null;
+                  try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+                };
+                const one = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+                const replies = new Map((reviews ?? []).map((r) => [r.key, r.reply]));
+                const pages = assembled.pages.map((p) => {
+                  const page = { ...p, checks: [], reviewed: false };
+                  if (site.review) {
+                    const json = replies.get(p.key) ? parse(replies.get(p.key)) : null;
+                    if (json && Array.isArray(json.checks)) {
+                      page.reviewed = true;
+                      page.checks = json.checks
+                        .map((c) => ({ quote: one(c?.quote).slice(0, 200), why: one(c?.why).slice(0, 300) }))
+                        .filter((c) => c.quote || c.why)
+                        .slice(0, 8);
+                    } else {
+                      page.message = [page.message, 'facts not checked (the check request failed or its reply wasn\'t the JSON asked for)'].filter(Boolean).join('; ');
+                    }
+                  }
+                  const cfg = {
+                    lang: planning.lang.id,
+                    uid: planning.author.uid,
+                    format: planning.format,
+                    textField: site.textField,
+                    tagsField: site.tagsField,
+                    page: {
+                      bundle: p.bundle, title: p.title, topic: p.topic, body: p.body, summary: p.summary,
+                      metaTitle: p.metaTitle, metaDescription: p.metaDescription, tags: p.tags, state: p.state,
+                      checks: page.checks.map((c) => `"${c.quote}": ${c.why}`).join('; '),
+                    },
+                  };
+                  page.phpArgs = [toPhp(cfg) + '\n' + site.createPhp];
+                  return page;
+                });
+                return { pages, failed: assembled.failed, any: pages.length > 0 };
+              context:
+                assembled: '{= assembled =}'
+                reviews: '{= reviews =}'
+                planning: '{= planning =}'
+                site: '{= site =}'
+            destination: ready
+
+          # One php:eval per page keeps each command well under the server's
+          # argument length limit, however long the pages are.
+          - group: flow
+            name: ifConditional
+            label: Save the drafts
+            params:
+              firstOperand: '{% if site.save and ready.any %}yes{% endif %}'
+              compareAs: string
+              operator: notEmpty
+              actions:
+                - group: ssh
+                  name: connect
+                  params:
+                    config:
+                      host: '{{ site.sshHost }}'
+                      port: '{= site.sshPort =}'
+                      username: '{{ site.sshUser }}'
+                      privateKeyPath: '{{ site.sshKeyPath }}'
+                      passphrase: '{{ _env.DRUSH_SSH_PASSPHRASE }}'
+                  destination: connection
+                - group: flow
+                  name: forEachLoop
+                  label: Save each page
+                  params:
+                    iterable: '{= ready.pages =}'
+                    currentItem: job
+                    actions:
+                      - { group: variable, name: set, params: { name: createRun, value: {} } }
+                      - group: drush
+                        name: run
+                        label: Save the page unpublished
+                        params:
+                          connection: '{= connection =}'
+                          projectDir: '{{ site.projectDir }}'
+                          uri: '{{ site.url }}'
+                          command: php:eval
+                          args: '{= job.phpArgs =}'
+                        destination: createRun
+                        onError: continue
+                      - group: script
+                        name: runScript
+                        label: Keep the result
+                        params:
+                          code: |
+                            return [...created, { key: job.key, stdout: String(createRun?.stdout || ''), stderr: String(createRun?.stderr || '') }];
+                          context:
+                            created: '{= created =}'
+                            job: '{= job =}'
+                            createRun: '{= createRun =}'
+                        destination: created
+                - group: ssh
+                  name: close
+                  params:
+                    connection: '{= connection =}'
+
+    # Each topic's result, back to its sheet row too.
+    - group: script
+      name: runScript
+      label: Sum up
+      params:
+        code: |
+          const pad = (n) => String(n).padStart(2, '0');
+          const d = new Date();
+          const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+          const n = (x) => Number(x || 0).toLocaleString('en-US');
+          const plural = (x, one, many) => n(x) + ' ' + (Number(x) === 1 ? one : many);
+
+          const saves = new Map((created ?? []).map((c) => [c.key, c]));
+          const pages = [];
+          for (const p of ready?.pages ?? []) {
+            const item = { topic: p.topic, row: p.row, status: 'written', message: p.message, checks: p.checks ?? [], nid: null, title: p.title, page: '', edit: '', words: p.words, factsNeeded: p.factsNeeded, summary: p.summary, metaTitle: p.metaTitle, metaDescription: p.metaDescription, tags: p.tags, body: p.body };
+            if (site.save) {
+              const c = saves.get(p.key);
+              const line = String(c?.stdout || '').split('\n').find((l) => l.startsWith('TIPELINE_JSON='));
+              const r = line ? JSON.parse(line.slice('TIPELINE_JSON='.length)) : null;
+              if (r && !r.error && r.nid) {
+                Object.assign(item, { status: 'drafted', nid: r.nid, page: r.page, edit: r.edit });
+                if (r.notes?.length) item.message = [item.message, ...r.notes].filter(Boolean).join('; ');
+              } else {
+                const why = r?.error ? 'Drupal didn\'t save it: ' + r.error.replace(/^\S+Exception: /, '') : 'not saved (the "Save the page unpublished" step shows the error)' + (c?.stdout || c?.stderr ? ': ' + String(c.stderr || c.stdout).trim().slice(-300) : '');
+                Object.assign(item, { status: 'error', message: [why, item.message].filter(Boolean).join('; ') });
+              }
+            }
+            pages.push(item);
+          }
+          for (const f of ready?.failed ?? writing?.failed ?? planning?.failed ?? []) {
+            pages.push({ topic: f.topic, row: f.row, status: 'error', message: f.why, checks: [], nid: null, title: f.title || '', page: '', edit: '', words: 0, factsNeeded: 0, summary: '', metaTitle: '', metaDescription: '', tags: [], body: '' });
+          }
+          pages.sort((a, b) => a.row - b.row);
+
+          // The sheet's Message, one thing per line: what to do first, then each claim to check.
+          //   Check 3 claims (below)
+          //   1 [FACT NEEDED] to fill in
+          //
+          //   • "quote" — why
+          const messageCell = (p) => {
+            const n = p.checks?.length ?? 0;
+            const head = [n ? `Check ${n} claim${n === 1 ? '' : 's'} (below)` : '', ...String(p.message || '').split('; ')].filter(Boolean);
+            const list = (p.checks ?? []).map((c) => `• "${c.quote}" — ${c.why}`);
+            return [head.join('\n'), list.join('\n')].filter(Boolean).join('\n\n');
+          };
+
+          // Write-back: one range per filled-in column; null leaves a cell as it is.
+          const writes = [];
+          const rows = pages.filter((p) => p.row > 0);
+          if (site.useSheet && site.save && rows.length) {
+            const letters = (i) => {
+              let s = '';
+              for (let k = i + 1; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(65 + ((k - 1) % 26)) + s;
+              return s;
+            };
+            const first = Math.min(...rows.map((p) => p.row));
+            const last = Math.max(...rows.map((p) => p.row));
+            const COLS = { Status: (p) => p.status, Title: (p) => p.title, Page: (p) => p.page, Edit: (p) => p.edit, Words: (p) => p.words || '', Message: messageCell, Updated: () => stamp };
+            for (const [name, value] of Object.entries(COLS)) {
+              const c = queue.cols[name];
+              if (c === undefined) continue;
+              const values = [];
+              for (let r = first; r <= last; r++) values.push([null]);
+              for (const p of rows) values[p.row - first] = [value(p)];
+              writes.push({ range: `${sheet.range}!${letters(c)}${first}:${letters(c)}${last}`, values });
+            }
+          }
+
+          const written = pages.filter((p) => p.status !== 'error').length;
+          const saved = pages.filter((p) => p.status === 'drafted').length;
+          const counts = {
+            topics: queue.topics.length,
+            written: (ready?.pages ?? []).length,
+            saved,
+            failed: pages.filter((p) => p.status === 'error').length,
+            factsNeeded: pages.reduce((s, p) => s + (p.factsNeeded || 0), 0),
+            checks: pages.reduce((s, p) => s + (p.checks?.length || 0), 0),
+            more: queue.more,
+          };
+
+          const lines = [];
+          if (!queue.topics.length) {
+            lines.push(queue.emptyTab
+              ? `**The tab "${sheet.title}" was empty, so it got its columns.** Put one topic per row under Topic (Keywords, Notes, Content type and Site are optional), then run again: ${info.url}`
+              : `**No topics to write** in "${sheet.title}": every row with a Topic has a Status (clear it to write that topic again). ${info.url}`);
+          } else {
+            lines.push(site.save
+              ? `**${site.host}: ${plural(saved, 'draft page', 'draft pages')} saved unpublished** from ${plural(counts.topics, 'topic', 'topics')}` + (counts.more ? `; ${plural(counts.more, 'more topic', 'more topics')} for the next runs` : '') + '.'
+              : `**${plural(written, 'page', 'pages')} written, not saved** ("Save to the site" is off): the text is in "Pages".`);
+            lines.push('', 'Read and check every page before publishing it: the model can be wrong, and fills nothing it doesn\'t know.' + (counts.factsNeeded ? ` ${plural(counts.factsNeeded, 'gap is', 'gaps are')} marked [FACT NEEDED: …].` : '') + (counts.checks ? ` The fact check found ${plural(counts.checks, 'claim', 'claims')} to look at first, listed under each page.` : ''));
+            lines.push('');
+            for (const p of pages) {
+              const name = p.title || p.topic;
+              if (p.status === 'error') lines.push(`- **${p.topic}**: not written. ${p.message}`);
+              else {
+                lines.push(`- ${p.status === 'drafted' ? `[${name}](${p.edit})` : `**${name}**`} (${n(p.words)} words)${p.message ? `: ${p.message}` : ''}`);
+                for (const c of p.checks ?? []) lines.push(`  - Check "${c.quote}": ${c.why}`);
+              }
+            }
+          }
+          for (const note of planning?.notes ?? []) lines.push('', note);
+          if (site.useSheet && queue.topics.length) lines.push('', `Sheet: ${info.url}`);
+
+          // Every page failed to save: the run fails, so a schedule shows it.
+          const failedSave = site.save && (ready?.pages ?? []).length > 0 && saved === 0;
+          return { summary: lines.join('\n').trim(), counts, pages, writes, failedSave };
+        context:
+          site: '{= site =}'
+          info: '{= info =}'
+          sheet: '{= sheet =}'
+          queue: '{= queue =}'
+          planning: '{= planning =}'
+          writing: '{= writing =}'
+          ready: '{= ready =}'
+          created: '{= created =}'
+      destination: result
+
+    # RAW, so a title that starts with "=" stays text.
+    - group: flow
+      name: forEachLoop
+      label: Write the results to the sheet
+      params:
+        iterable: '{= result.writes =}'
+        currentItem: job
+        actions:
+          - group: googlesheets
+            name: updateRange
+            params:
+              accessToken: '{{ googleToken.access_token }}'
+              spreadsheetId: '{{ info.id }}'
+              range: '{{ job.range }}'
+              values: '{= job.values =}'
+              valueInput: RAW
+
+    - { group: variable, name: set, params: { name: counts, value: '{= result.counts =}' } }
+    - { group: variable, name: set, params: { name: pages, value: '{= result.pages =}' } }
+    - { group: variable, name: set, params: { name: summary, value: '{{ result.summary }}' } }
+
+    - group: flow
+      name: ifConditional
+      label: Nothing was saved
+      params:
+        firstOperand: '{= result.failedSave =}'
+        compareAs: boolean
+        operator: isTrue
+        actions:
+          - group: flow
+            name: fail
+            params:
+              message: '{{ result.summary }}'

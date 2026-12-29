@@ -403,7 +403,7 @@ plugin's docs examples and every plugin step in every YAML against that action's
 
 ## Status
 
-- 23 plugins (versions in each `index.mjs`) and 37 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
+- 23 plugins (versions in each `index.mjs`) and 38 hub workflows and 1 app (`drupal-ops`), listed in README.md. `hub-release.json` lists `drupal` (1.0.4, first released 2026-11-20; 1.0.4 adds
   its setup guide), `drush` (1.0.0, 2026-11-22), `google-drive` and `google-docs` (1.0.0,
   2026-11-24), `gmail` (1.1.1, first released 2026-11-25), `google-calendar` (1.1.0, 2026-11-28), `google-sheets` and `telegram` (1.1.0, 2026-11-29; telegram has a setup guide), `discord` (1.1.0, first released 2026-12-06 with a setup guide; 1.1.0 on 2026-12-12 adds n8n's remaining operations), `slack` (1.1.0, first released 2026-12-12, with a setup guide and app manifest), `github` (1.1.0, first released 2026-12-14, 42 actions with a setup guide) and the workflows `drupal-login-link` and `drupal-health-summary` (1.0.0, 2026-11-24),
   `drupal-database-backup`, `drupal-files-backup` and `drupal-restore-backup` (1.0.0, 2026-11-25;
@@ -624,7 +624,8 @@ plugin's docs examples and every plugin step in every YAML against that action's
   text; `jira-issues` 1.0.1 and the drupal demo had the same gap). 1.0.1's import, update and unchanged rerun ran in
   Core from the CLI against staging (http://127.0.0.1:8082), then the maintainer ran 1.0.1 in the desktop app from the
   Local Hub (update, auth redacted). On `hub-release.json` with `drupal` 1.1.0.
-- New (2026-12-24, branch `feat/drupal-content-backfill`), on `hub-release.json`: workflow `drupal-content-backfill` 1.0.2,
+- Released 2026-12-25 (catalog https://github.com/tipeline/tipeline-catalog/pull/63 and https://github.com/tipeline/tipeline-catalog/pull/64,
+  hub https://github.com/tipeline/tipeline-hub/pull/38): workflow `drupal-content-backfill` 1.0.2,
   the first AI workflow (the content-governance report's priority 1, replacing the planned `drupal-ai-summaries`). One
   `drush php:eval` (`READ_PHP`) finds pages with an empty (or, with "Also fix too short or too long", out-of-range)
   summary, meta description, meta title (Metatag's effective values, tokens replaced) or tags (only terms the field's
@@ -651,6 +652,31 @@ plugin's docs examples and every plugin step in every YAML against that action's
   harness applied them), scheduled runs in draft or apply mode, a site with several Metatag fields.
   Core's `ai.prompt` defaults to retired models (`claude-3-5-sonnet-20241022`, `gpt-4-turbo-preview`), so the workflow
   always passes a model; it also sends `top_p` with `temperature`, which didn't break the maintainer's run.
+- New (2026-12-25, branch `feat/drupal-ai-draft-content`), on `hub-release.json`: workflow
+  `drupal-ai-draft-content` 1.0.8, the content report's priority 2 (n8n's AI blog-post templates 2187 and 3085, for Drupal).
+  A typed-in topic (keywords, facts and notes) or a Google Sheet of topics (Topic required; Keywords, Notes, Content type,
+  Site optional; rows with an empty Status or "ready"; the workflow adds and fills Status, Title, Page, Edit, Words,
+  Message, Updated). One `drush php:eval` (`INFO_PHP`) checks content types, author (user 1 by default), language, text
+  format (basic_html, else full_html), the moderation Draft state, Metatag's title suffix and the tags vocabulary; one
+  `ai.prompt` per topic plans the page as JSON (title, intro, sections with points, and summary / meta description /
+  meta title / tags when asked and the content type has them); one per part writes it as HTML; a script keeps only
+  `p ul ol li h3 strong em` (no links or images), turns Markdown into HTML, counts `[FACT NEEDED: …]` (the model is told
+  to write that instead of inventing facts), and holds the extra fields to the backfill's lengths. `CREATE_PHP` saves each
+  page **unpublished** (Draft under content moderation; unpublished again if a module published it) with a revision log,
+  one `php:eval` per page so a long page can't hit the server's argument length limit. "Save to the site" off returns
+  the pages without saving or touching the sheet. Default model claude-sonnet-5-5 (writing, not metadata). 1.0.1: the key is one secret variable, "AI API key" (`aiApiKey`), that the user types in or points at any `.env` value, global or vault secret (the desktop's variable source), instead of `ANTHROPIC_API_KEY`/`OPENAI_API_KEY`/`DEEPSEEK_API_KEY` by provider (the maintainer's ask). 1.0.2: refuses a key of the wrong kind for "AI provider" (`sk-ant-` vs `sk-`; only the kind reaches the script), and stops when no plan request gets a reply (the maintainer's first run sent a DeepSeek key to Anthropic and `onError: continue` hid the 401). The maintainer then ran 1.0.2 in the desktop app from the Local Hub with DeepSeek, save off (staging/dev blog, "Naruto Shippuden": 805 words, good structure; the intro and first section repeated the same fact, uneven blank lines). 1.0.3: the plan keeps intro points to a lead-in and each detail in one section, every part's request says what not to repeat, a part that restates its own heading loses it, and the HTML is one block per line. The maintainer then ran 1.0.3 in the app from the Local Hub: a saved draft (typed topic), and a sheet run (Topic, Keywords, Content type columns; two blog drafts saved, a "recipe" row refused). The text showed [FACT NEEDED] on settled facts (Messi's birth date) while finer details went unmarked, an editor's note inside a marker, introductions describing the page ("This page is for readers who…"), the first section repeating the introduction, and a two-word topic ("GOAT" + "scores") read literally. 1.0.4: facts rule (state settled, well-documented facts; mark only unknown or possibly changed ones: current status, running totals, prices, hours; no notes in markers), no sentences about the page or its readers, the plan's first section isn't an overview, the introduction is written first and every section request gets its text (steps "Write the introductions", "Give the sections the introduction", "Write the sections"; same number of requests), and the Topic descriptions ask for a page subject, not one or two words. The maintainer ran 1.0.4 in the app (sheet, three topics, save off): the facts rule and introductions worked, but a Messi page said he's the Champions League's all-time top scorer (Ronaldo is) and described the 2022 final two ways (two sections both covered it), and one introduction said "What follows…". 1.0.5: "Check the facts" (`review`, on by default): one more request per page lists claims that look wrong, contradict the page or need checking, as JSON; they go first in the sheet's Message, in the run's `pages[].checks` and summary, and in the Drupal revision log ("Check: …"); the text isn't changed, and a failed check says "facts not checked". Prompts: leave out unknown facts the text can do without instead of marking them, and "What follows"/"Below" are forbidden; an introduction that still talks about the page is flagged in Message. The check is model-independent in purpose (sections are written separately, so any model can contradict itself); a stronger model makes fewer factual errors. Revision log checked on staging with a canned check (node saved, log read, deleted). 1.0.6 (2026-12-28), after the maintainer's 1.0.5 sheet run (DeepSeek, three blog topics,
+  save off, meta tags and `field_category_blog` tags; staging got a Meta tags field on blog and hotel for it): the fact
+  check worked (23 claims), but a meta title too long for " | TicoGuide" was cut on "and", a summary ended "This page walks
+  through…", and "Save to the site" off still added the output columns to the tab. Now a too-long meta title is cut between
+  words without a trailing joining word (and noted in Message), sentences about the page are dropped from the summary and
+  meta description, and save off adds no columns (rows aren't written then; an empty tab still gets its header). The maintainer's 1.0.6 save run (node 2058: unpublished, summary, meta title
+  and description, checks in the revision log) passed. 1.0.7: the sheet's Message is one item per line ("Check N claims
+  (below)", the notes, then a "•" line per claim) instead of one "; " run. The maintainer's 1.0.7 run with a typed topic (hotel, `field_amenities`, check and save off) returned
+  the page only (no amenity picked: the topic says nothing about one). 1.0.8 only rewrites the description in Markdown. No images
+  yet (needs an image API and a file upload). Run by Claude with a Node harness (the workflow's own scripts + real Drush
+  over SSH against staging, canned model replies, no sheet): the site check (blog, hotel, an unknown author), and a
+  hotel saved with summary and amenity tags (an unknown term left out), checked in Drupal and deleted. Every app run used
+  DeepSeek, installed from the Local Hub. Not run: content moderation (staging has none), Anthropic and OpenAI models, email.
 - Core fixes, in the tipeline repo on their own branches: plugin reload without a restart;
   optionally auto-create missing globals for token reuse; maybe Core-managed credentials
   with token refresh, so plugins could declare `credentials` instead of taking a token.
