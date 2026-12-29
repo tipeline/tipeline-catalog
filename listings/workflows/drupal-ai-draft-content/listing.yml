@@ -1,0 +1,6 @@
+changelog:
+  - version: 1.0.8
+    date: 2026-12-29
+    notes: >-
+      First release. Writes Drupal pages from typed-in topics or a Google Sheet, checks their facts, and saves them as
+      unpublished drafts with summary, meta tags and tags.
