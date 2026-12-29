@@ -76,7 +76,7 @@ Hub workflows: `gmail-unread-emails`, `calendar-events`, `sheets-rows`, `drive-f
 `drupal-health-summary`, `drupal-files-backup`, `drupal-database-backup`, `drupal-restore-backup`,
 `drupal-config-drift`, `drupal-security-updates`, `drupal-deploy`, `drupal-update-pull-request`, `drupal-patch-pull-request`, `drupal-patch-check`,
 `drupal-error-alert`, `drupal-admin-audit`, `drupal-sync-to-staging`, `drupal-check-all-sites`, `drupal-broken-links`,
-`drupal-import-from-sheet`, `drupal-content-backfill`.
+`drupal-import-from-sheet`, `drupal-content-backfill`, `drupal-ai-draft-content`.
 
 Hub apps: `drupal-ops` (Drupal Ops: every Drupal site from a Google Sheet, their latest checks, and each
 site's checks (broken links too), backups, deploy, database copy, update PR, restore and login link, using the Drupal workflows).
@@ -445,8 +445,10 @@ The names below are the ones the demos and hub workflows use.
 | `drush` | `DRUSH_SSH_HOST`, `DRUSH_SSH_USER`, `DRUSH_SSH_KEY_PATH`, `DRUSH_SSH_PASSPHRASE` (only for a key with a passphrase), `DRUSH_PROJECT_DIR`, `DRUSH_SITE_URI` | No secret goes to the plugin: workflows open the connection with Core's `ssh.connect` (key file path, port 22) and pass it on. `DRUSH_PROJECT_DIR` is the Composer project on the server (with `vendor/bin/drush`); `DRUSH_SITE_URI` the site's address, for login links and the health summary's page and certificate checks. |
 | `drupal-check-all-sites` (workflow) | `DRUPAL_SITES_SHEET` (optional) | The Google Sheet with one row per site (App, Environment, Name (optional: empty = "App (Environment)"), Production (ticked = never copied into), Site address, SSH host, SSH user, Key file, Project folder, Repository, Checks; an app's rows are its environments, and a database can be copied between them, never into a production one), signed in with `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`. Every row has its own SSH settings (the `DRUSH_*` site isn't used, so the results can be passed to the other Drupal workflows unmasked); every key's passphrase is `DRUSH_SSH_PASSPHRASE`, so the sheet holds no secrets. |
 
-Hub workflows that use an AI model (`drupal-content-backfill`) call Core's `ai.prompt` with
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `DEEPSEEK_API_KEY`, by the workflow's "AI provider" input.
+Hub workflows that use an AI model call Core's `ai.prompt`. `drupal-content-backfill` reads
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `DEEPSEEK_API_KEY`, by the workflow's "AI provider" input;
+`drupal-ai-draft-content` takes the key in its secret "AI API key" variable, which can read any of
+those (or a global variable or vault secret).
 
 Hub workflows that send email use Core's `email` action with `SMTP_HOST`, `SMTP_PORT`
 (587, STARTTLS), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`.
